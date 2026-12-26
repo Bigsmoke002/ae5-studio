@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="chassis" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E2025"/>
+      <stop offset="100%" stop-color="#0E1013"/>
+    </linearGradient>
+    <radialGradient id="dial" cx="50%" cy="42%" r="54%">
+      <stop offset="0%" stop-color="#2B2E35"/>
+      <stop offset="68%" stop-color="#16181C"/>
+      <stop offset="100%" stop-color="#0C0D10"/>
+    </radialGradient>
+  </defs>
+  <rect x="24" y="24" width="464" height="464" rx="88" fill="url(#chassis)" stroke="#30343C" stroke-width="6"/>
+  <rect x="44" y="44" width="424" height="424" rx="70" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="2"/>
+  <circle cx="256" cy="256" r="164" fill="none" stroke="#252830" stroke-width="14" stroke-dasharray="780 260" stroke-dashoffset="130" transform="rotate(135 256 256)" stroke-linecap="butt"/>
+  <circle cx="256" cy="256" r="164" fill="none" stroke="#F06423" stroke-width="14" stroke-dasharray="520 600" transform="rotate(135 256 256)" stroke-linecap="butt"/>
+  <circle cx="256" cy="256" r="126" fill="url(#dial)" stroke="#3B3F48" stroke-width="4"/>
+  <circle cx="256" cy="256" r="110" fill="none" stroke="rgba(255,255,255,0.07)" stroke-width="2"/>
+  <line x1="256" y1="256" x2="322" y2="190" stroke="#F06423" stroke-width="12" stroke-linecap="round"/>
+  <circle cx="256" cy="256" r="14" fill="#101216" stroke="#3F444E" stroke-width="3"/>
+  <circle cx="96" cy="96" r="10" fill="#22252C" stroke="#363A43" stroke-width="2"/>
+  <circle cx="416" cy="96" r="10" fill="#22252C" stroke="#363A43" stroke-width="2"/>
+  <circle cx="96" cy="416" r="10" fill="#22252C" stroke="#363A43" stroke-width="2"/>
+  <circle cx="416" cy="416" r="10" fill="#F06423"/>
+</svg>

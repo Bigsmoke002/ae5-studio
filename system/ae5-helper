@@ -1,0 +1,155 @@
+#!/usr/bin/python3 -I
+"""AE5 Studio: der einzige Teil mit Root-Rechten. Nur für Creative AE-5 / AE-5 Plus (1102:0012).
+
+  recover [BDF]    Karte vom PCIe-Bus nehmen und neu einlesen, ohne BDF nur neu einlesen
+  keep-awake BDF   Karte und Brücken davor wach halten (ruft die udev-Regel auf)
+  harden-pcie BDF  Stromsparen auf dem Weg zur Karte abschalten, bis zum nächsten Neustart
+  rgb-stream       Farben der fünf LEDs auf der Karte, je Zeile 30 Hex-Zeichen (RRGGBB × 5)
+"""
+import fcntl
+import mmap
+import os
+import re
+import struct
+import sys
+import time
+
+BDF = re.compile(r"0000:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]")
+FRAME = re.compile(r"[0-9a-fA-F]{30}")
+PCI = "/sys/bus/pci/devices"
+LOCK = "/run/ae5-studio-hw.lock"
+GPIO = 0x320
+MIN_GAP = 0.04  # höchstens 25 Bilder pro Sekunde
+
+
+def read(path):
+    with open(path) as f:
+        return f.read().strip().lower()
+
+
+def is_ae5(bdf):
+    d = f"{PCI}/{bdf}"
+    try:
+        return (read(f"{d}/vendor"), read(f"{d}/device")) == ("0x1102", "0x0012") and read(
+            f"{d}/subsystem_device"
+        ) in ("0x0191", "0x0051")
+    except OSError:
+        return False
+
+
+def find():
+    for bdf in os.listdir(PCI):
+        if is_ae5(bdf):
+            return bdf
+    sys.exit("Keine AE-5 auf dem Bus.")
+
+
+def checked(bdf):
+    if not BDF.fullmatch(bdf):
+        sys.exit(f"Keine gültige PCI-Adresse: {bdf}")
+    if os.path.exists(f"{PCI}/{bdf}") and not is_ae5(bdf):
+        sys.exit(f"{bdf} ist keine AE-5.")
+    return bdf
+
+
+def poke(path, text):
+    with open(path, "w") as f:
+        f.write(text)
+
+
+def recover(bdf):
+    print("schritt 1", flush=True)
+    if bdf and os.path.exists(f"{PCI}/{bdf}/remove"):
+        poke(f"{PCI}/{bdf}/remove", "1")
+        time.sleep(1)
+    print("schritt 2", flush=True)
+    poke("/sys/bus/pci/rescan", "1")
+
+
+AWAKE = [("power/control", "on")]
+NO_LINK_SLEEP = [(f"link/{n}", "0") for n in ("l0s_aspm", "l1_aspm", "l1_1_aspm", "l1_2_aspm", "clkpm")]
+
+
+def write_path(bdf, settings):
+    """Schreibt Einstellungen für die Karte und jede Brücke davor."""
+    d = os.path.realpath(f"{PCI}/{bdf}")
+    while BDF.fullmatch(os.path.basename(d)):
+        for name, value in settings:
+            if os.path.exists(f"{d}/{name}"):
+                try:
+                    poke(f"{d}/{name}", value)
+                except OSError as e:
+                    print(f"{os.path.basename(d)} {name}: {e}", file=sys.stderr)
+        d = os.path.dirname(d)
+
+
+def apa102(frame):
+    """Bits für fünf APA102: 32 Nullen, je LED ff B G R, 32 Einsen."""
+    rgb = bytes.fromhex(frame)
+    out = [0]
+    for i in range(0, 15, 3):
+        r, g, b = rgb[i : i + 3]
+        out.append(0xFF000000 | b << 16 | g << 8 | r)
+    out.append(0xFFFFFFFF)
+    return [word >> s & 1 for word in out for s in range(31, -1, -1)]
+
+
+def memory_on(bdf):
+    try:
+        with open(f"{PCI}/{bdf}/config", "rb") as f:
+            return bool(struct.unpack_from("<H", f.read(6), 4)[0] & 2)
+    except OSError:
+        return False
+
+
+def rgb_stream(lock):
+    bdf = find()
+    if not memory_on(bdf):
+        sys.exit("Die Karte hängt, Beleuchtung nicht erreichbar.")
+    fd = os.open(f"{PCI}/{bdf}/resource2", os.O_RDWR | os.O_SYNC)
+    # Als 16-Bit-Feld, damit jeder Zugriff genau ein 16-Bit-Schreiben auf dem Bus ist
+    reg = memoryview(mmap.mmap(fd, 0x1000)).cast("H")
+    pin = GPIO // 2
+    last = 0.0
+    for line in sys.stdin:
+        frame = line.strip()
+        if not FRAME.fullmatch(frame):
+            sys.exit("Ungültige Farbdaten.")
+        time.sleep(max(0.0, last + MIN_GAP - time.monotonic()))
+        last = time.monotonic()
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            if not memory_on(bdf):
+                return
+            for bit in apa102(frame):
+                reg[pin] = 0x102 if bit else 0x002
+                reg[pin] = 0x103
+                reg[pin] = 0x003
+            reg[pin] = 0x002
+            reg[pin] = 0x003
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def main():
+    args = sys.argv[1:]
+    if args not in (["rgb-stream"], ["recover"]) and not (
+        len(args) == 2 and args[0] in ("recover", "harden-pcie", "keep-awake")
+    ):
+        sys.exit(__doc__)
+    if os.geteuid() != 0:
+        sys.exit("Braucht Root-Rechte.")
+    if args[0] == "keep-awake":  # läuft auch mitten in recover, darum ohne Sperre
+        write_path(checked(args[1]), AWAKE)
+        return
+    with open(LOCK, "w") as lock:
+        if args[0] == "rgb-stream":
+            rgb_stream(lock)
+            return
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        bdf = checked(args[1]) if len(args) == 2 else None
+        recover(bdf) if args[0] == "recover" else write_path(bdf, AWAKE + NO_LINK_SLEEP)
+
+
+if __name__ == "__main__":
+    main()

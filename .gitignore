@@ -1,0 +1,14 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+packaging/*/src/
+packaging/*/pkg/
+packaging/*/ae5-studio/
+*.pkg.tar*
+*.log
+.DS_Store
+.env*
+*.pem
+*.key
+*.keystore

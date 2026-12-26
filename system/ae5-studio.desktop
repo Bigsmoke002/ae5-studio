@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=AE5 Studio
+Comment=Control panel for the Creative Sound BlasterX AE-5 / AE-5 Plus
+Comment[de]=Sound BlasterX AE-5 / AE-5 Plus einstellen
+Exec=ae5-studio
+Icon=ae5-studio
+Terminal=false
+Categories=AudioVideo;Audio;Mixer;
+Keywords=Sound Blaster;AE-5;Equalizer;Dolby;DTS;Lautstärke;
+StartupWMClass=ae5-studio

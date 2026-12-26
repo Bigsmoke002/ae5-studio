@@ -1,0 +1,40 @@
+# Maintainer: Bigsmoke002 <https://github.com/Bigsmoke002>
+pkgname=ae5-studio
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Control panel for the Creative Sound BlasterX AE-5 / AE-5 Plus"
+arch=('x86_64')
+url="https://github.com/Bigsmoke002/ae5-studio"
+license=('GPL-2.0-or-later')
+depends=('alsa-lib' 'alsa-utils' 'ffmpeg' 'gtk3' 'hicolor-icon-theme' 'libpulse' 'pciutils'
+         'pipewire' 'pipewire-pulse' 'polkit' 'python' 'webkit2gtk-4.1')
+makedepends=('bun' 'cargo' 'git' 'nodejs')
+options=('!debug' '!lto')
+install=ae5-studio.install
+source=("git+$url.git#tag=v$pkgver")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$pkgname"
+  bun install --frozen-lockfile
+  cargo fetch --locked --manifest-path src-tauri/Cargo.toml
+}
+
+build() {
+  cd "$pkgname"
+  export CARGO_TARGET_DIR="$PWD/src-tauri/target"
+  bun run tauri build --no-bundle -- --locked
+}
+
+check() {
+  cd "$pkgname"
+  bun test src/lib/loudness.test.ts
+  CARGO_TARGET_DIR="$PWD/src-tauri/target" cargo test --release --locked --lib --manifest-path src-tauri/Cargo.toml
+}
+
+package() {
+  cd "$pkgname"
+  DESTDIR="$pkgdir" PREFIX=/usr system/install.sh
+  install -Dm644 README.md README.de.md -t "$pkgdir/usr/share/doc/$pkgname"
+  install -Dm644 docs/*.md -t "$pkgdir/usr/share/doc/$pkgname/docs"
+}

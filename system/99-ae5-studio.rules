@@ -1,0 +1,3 @@
+# AE5 Studio: die AE-5 und die Brücken davor nicht in den Stromsparzustand schicken.
+# Abschalten: leere Datei /etc/udev/rules.d/99-ae5-studio.rules anlegen.
+ACTION=="add|change", SUBSYSTEM=="pci", ATTR{vendor}=="0x1102", ATTR{device}=="0x0012", ATTR{subsystem_device}=="0x0191|0x0051", RUN+="/usr/lib/ae5-studio/ae5-helper keep-awake $kernel"

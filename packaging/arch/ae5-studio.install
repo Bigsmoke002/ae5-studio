@@ -1,0 +1,12 @@
+_wake_card() {
+  udevadm control --reload
+  udevadm trigger --action=change --subsystem-match=pci --attr-match=vendor=0x1102 --attr-match=device=0x0012
+}
+
+post_install() {
+  _wake_card
+}
+
+post_upgrade() {
+  _wake_card
+}

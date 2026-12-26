@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>AE5 Studio</vendor>
+
+  <!-- Neustart der Karte und PCIe-Einstellungen: immer mit Passwort -->
+  <action id="org.ae5studio.helper.recover">
+    <description>Soundkarte neu starten</description>
+    <message>Zum Neustart der Soundkarte wird dein Passwort gebraucht.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/ae5-studio/ae5-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">recover</annotate>
+  </action>
+
+  <action id="org.ae5studio.helper.harden">
+    <description>Steckplatz der Soundkarte wach halten</description>
+    <message>Um das Stromsparen am Steckplatz abzuschalten, wird dein Passwort gebraucht.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/ae5-studio/ae5-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">harden-pcie</annotate>
+  </action>
+
+  <!-- Nur Farben für die fünf LEDs: ohne Passwort, aber nur für die Person am Rechner -->
+  <action id="org.ae5studio.helper.rgb">
+    <description>Beleuchtung der Soundkarte steuern</description>
+    <message>Beleuchtung der Soundkarte steuern</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/ae5-studio/ae5-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">rgb-stream</annotate>
+  </action>
+</policyconfig>
