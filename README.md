@@ -11,6 +11,11 @@ The interface is in German. Developed and tested on one machine: AE-5 Plus, Cach
 ## What it does
 
 - 10-band EQ of the card with a live spectrum before and after the DSP, and the measured effect of EQ and sound effects
+- Fine EQ in software: up to 20 filters with free frequency, gain and Q, dragged in the graph, no clicks while you do it. Reads and writes AutoEq and Equalizer APO text. Optional crossfeed
+- Separate volume for left and right, set at the DAC
+- Measuring: LUFS, true peak, dynamics, stereo image, phase, 10-second history, test tones
+- Technical details of the card, driver, PCIe link and PipeWire, live
+- Undo and redo for both EQs with Ctrl+Z and Ctrl+Shift+Z
 - Surround, Crystalizer, X-Bass, Dialog+, Smart Volume, Scout Mode, virtual 7.1
 - Headphone gain, DAC filter, sample rate, buffer, speaker setups from 2.0 to 5.1 with per-channel levels
 - Dolby Digital Live and DTS Connect over the optical output, encoded by FFmpeg
@@ -19,7 +24,11 @@ The interface is in German. Developed and tested on one machine: AE-5 Plus, Cach
 - Loudness estimate in dB(A) for your headphones, per frequency range, with a weekly limit
 - Restarts the card without a reboot when it drops off the PCIe bus, then restores all settings
 
+On first start the app switches off all sound effects and leaves only the EQ on. The button "Nur EQ" does the same at any time.
+
 The loudness figures are estimates, accurate to about ±5 dB. They are no substitute for a measurement and no medical advice.
+
+![Fine EQ, example values](docs/bilder/feiner-eq.png)
 
 ![Loudness per frequency range, example values](docs/bilder/am-ohr.png)
 
@@ -39,7 +48,7 @@ Remove it with `sudo pacman -Rns ae5-studio`.
 
 ### Other distributions
 
-You need Rust, [bun](https://bun.sh), Node.js and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) including the ALSA headers. At run time it uses `alsa-utils`, `ffmpeg`, `pactl`/`parecord`/`pacat`, `pw-metadata`, `pkexec`, `lspci` and Python 3. This path is untested.
+You need Rust, [bun](https://bun.sh), Node.js and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) including the ALSA headers. At run time it uses `alsa-utils`, `ffmpeg`, `pactl`/`parecord`/`pacat`, `pw-metadata`, `pw-cli`, `pkexec`, `lspci` and Python 3. This path is untested.
 
 ```bash
 git clone https://github.com/Bigsmoke002/ae5-studio.git
@@ -62,15 +71,21 @@ The app itself runs as your user and does not connect to the internet.
 
 Only one program at a time can open "What U Hear", and AE5 Studio measures through it. To record it with OBS or `arecord`, turn off "App misst über What U Hear mit" on the "Mikrofon" tab.
 
+## If the window stays blank
+
+With some NVIDIA drivers WebKitGTK does not draw. Start the app with `WEBKIT_DISABLE_DMABUF_RENDERER=1 ae5-studio`. It works, but the display gets noticeably slower.
+
+The fine EQ needs PipeWire 1.4 or newer.
+
 ## Development
 
 ```bash
 bun run dev                                     # interface with made-up values, no card needed
-bun test src/lib/loudness.test.ts
+bun test src
 cd src-tauri && cargo test --lib                # add -- --include-ignored on a machine with an AE-5
 ```
 
-The documentation is in German: [inside the card](docs/ae5-innenleben.md), [how loudness is estimated](docs/lautheit.md).
+The documentation is in German: [inside the card](docs/ae5-innenleben.md), [the fine EQ](docs/feiner-eq.md), [how loudness is estimated](docs/lautheit.md).
 
 ## Credits and licence
 

@@ -5,7 +5,9 @@ import {
   type Headphone, type Loudness,
 } from "./loudness";
 import { BAND_HZ } from "./measurements";
+import type { Theme } from "./colours";
 import { onMeter } from "./meter";
+import { softAt } from "./softeq";
 
 export interface HearingSettings {
   phone: "supermix5" | "dt700prox" | "eigener";
@@ -18,6 +20,14 @@ export interface HearingSettings {
   showEffect: boolean;
   /** Spektrum vor der Karte zum Vergleich */
   showBefore: boolean;
+  /** Farben im Hintergrund des EQ */
+  theme: Theme;
+  /** hoechste Stelle der letzten Sekunden als feine Linie */
+  showPeaks: boolean;
+  /** Vorverstaerkung des feinen EQ folgt der hoechsten Anhebung */
+  autoPreamp: boolean;
+  /** Master senken, wenn es laenger ueber der Grenze liegt */
+  autoLower: boolean;
 }
 
 const DEFAULTS: HearingSettings = {
@@ -29,6 +39,10 @@ const DEFAULTS: HearingSettings = {
   showLine: true,
   showEffect: true,
   showBefore: true,
+  theme: "frequenz",
+  showPeaks: true,
+  autoPreamp: true,
+  autoLower: false,
 };
 
 /** Tag → verbrauchte Stunden bei 80 dB(A) und gehoerte Stunden */
@@ -63,6 +77,8 @@ export interface Hearing {
   now: Loudness;
   /** ueber rund 20 Sekunden, damit Grenze und Marke ruhig stehen */
   steady: Loudness;
+  /** steady beruht auf gehoerter Musik, nicht auf der Annahme fuer typische */
+  settled: boolean;
   weekH80: number;
   weekHours: number;
   resetWeek: () => void;
@@ -74,6 +90,8 @@ export interface Hearing {
   clipped: boolean;
   /** gemessene Wirkung der Karte je Band in dB, null wo zu wenig Ton da ist */
   effect: (number | null)[] | null;
+  /** der EQ in der Karte, null wenn er nicht wirkt */
+  bands: readonly number[] | null;
   /** Abstimmung des Kopfhoerers je EQ-Regler, gegenueber neutral */
   tone: number[];
 }
@@ -112,12 +130,15 @@ export function useHearing(s: Ae5FullState): Hearing {
   const applies = o.outputSelect === 1 && !o.masterMuted && o.frontOn && s.health.memEnabled;
   const eqOn = s.eq.enabled && (s.sbx.enabled || s.backend !== "stock_ca0132") && !o.directMode;
 
-  const input = { levelDb: o.levelDb, gain: o.headphoneGain, phone, offsetDb: settings.offsetDb, limitDb: settings.limitDb, eqDb: eqOn ? s.eq.bandsDb : null };
+  const soft = s.softEqActive && s.softEq.on ? s.softEq : null;
+  const rate = s.pipewire.sampleRate || 48000;
+  const softDb = useMemo(() => soft && BAND_HZ.map((f) => softAt(soft, f, rate)), [soft, rate]);
+  const input = { softDb, levelDb: o.levelDb, gain: o.headphoneGain, phone, offsetDb: settings.offsetDb, limitDb: settings.limitDb, eqDb: eqOn ? s.eq.bandsDb : null };
   // Hinter dem DSP steckt der PCM-Regler schon im Signal.
   const pcmDb = (o.pcmVolume - 255) * 0.2;
   const ref = useRef({ input, applies, pcmDb, direct: o.directMode });
   ref.current = { input, applies, pcmDb, direct: o.directMode };
-  const eqKey = input.eqDb?.join() ?? "";
+  const eqKey = `${input.eqDb?.join() ?? ""}|${softDb?.map((d) => d.toFixed(1)).join() ?? ""}`;
   useEffect(() => {
     eqMoved.current = performance.now();
   }, [eqKey]);
@@ -146,7 +167,7 @@ export function useHearing(s: Ae5FullState): Hearing {
         const old = effect.current;
         effect.current = fresh.map((v, i) => (v === null ? null : (old?.[i] ?? v) + (v - (old?.[i] ?? v)) * k));
         if (now - eqMoved.current > EQ_SETTLES_MS)
-          extra.current = effect.current.map((v, i) => (v === null ? 0 : v - (input.eqDb ? eqAt(input.eqDb, BAND_HZ[i]) : 0)));
+          extra.current = effect.current.map((v, i) => (v === null ? 0 : v - (input.eqDb ? eqAt(input.eqDb, BAND_HZ[i]) : 0) - (input.softDb?.[i] ?? 0)));
       } else {
         effect.current = null;
         extra.current = null;
@@ -200,6 +221,7 @@ export function useHearing(s: Ae5FullState): Hearing {
     playing: fast.current !== null,
     now,
     steady,
+    settled: (slow.current?.seconds ?? 0) > 8,
     weekH80: week.reduce((a, d) => a + d.h80, 0),
     weekHours: week.reduce((a, d) => a + d.h, 0),
     resetWeek: () => {
@@ -210,6 +232,7 @@ export function useHearing(s: Ae5FullState): Hearing {
     measured: fast.current?.measured ?? false,
     clipped: performance.now() - clipAt.current < 4000,
     effect: effect.current,
+    bands: input.eqDb,
     tone,
   };
 }

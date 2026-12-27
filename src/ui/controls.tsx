@@ -183,27 +183,53 @@ export function Menu({ label, children, wide, className = "btn" }: { label: Reac
   );
 }
 
+interface NumberProps {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  onSet: (n: number) => void;
+  /** Anzeige, solange niemand tippt */
+  text?: string;
+  /** Pfeiltasten: neuer Wert nach by = ±1, mit Umschalt ±5 */
+  nudge?: (v: number, by: number) => number;
+}
+
 /** Zahl zum Eintippen. Gilt erst bei Enter oder beim Verlassen, sonst wuerde jede Ziffer sofort begrenzt. */
-export function NumberField({ label, value, unit, min, max, onSet, title }: { label: string; value: number; unit: string; min: number; max: number; onSet: (n: number) => void; title?: string }) {
+export function NumberBox({ label, value, min, max, onSet, text, nudge }: NumberProps) {
   const [draft, setDraft] = useState<string | null>(null);
+  const set = (n: number) => onSet(Math.min(max, Math.max(min, n)));
   const commit = () => {
-    const n = Number((draft ?? "").replace(",", "."));
-    if (draft?.trim() && Number.isFinite(n)) onSet(Math.min(max, Math.max(min, n)));
+    const n = Number((draft ?? "").replace("−", "-").replace(",", "."));
+    if (draft?.trim() && Number.isFinite(n)) set(n);
     setDraft(null);
   };
   return (
+    <input
+      className="number"
+      inputMode="decimal"
+      aria-label={label}
+      value={draft ?? text ?? String(value).replace(".", ",")}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") commit();
+        else if (nudge && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+          e.preventDefault();
+          setDraft(null);
+          set(nudge(value, (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 5 : 1)));
+        }
+      }}
+    />
+  );
+}
+
+export function NumberField({ unit, title, ...p }: NumberProps & { unit: string; title?: string }) {
+  return (
     <label className="row" title={title}>
-      <span>{label}</span>
+      <span>{p.label}</span>
       <span>
-        <input
-          className="number"
-          inputMode="decimal"
-          value={draft ?? String(value).replace(".", ",")}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => e.key === "Enter" && commit()}
-        />{" "}
-        {unit}
+        <NumberBox {...p} /> {unit}
       </span>
     </label>
   );

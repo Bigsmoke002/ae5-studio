@@ -1,3 +1,5 @@
+import type { SoftEq } from "../lib/softeq";
+
 export type DriverBackend = "stock_ca0132" | "sb_ae9_drv" | "offline";
 
 export interface DriverCapabilities {
@@ -210,9 +212,42 @@ export interface Ae5FullState {
   keepFrontOpen: boolean;
   /** Die App misst hinter dem DSP mit */
   dspMeter: boolean;
+  softEq: SoftEq;
+  /** Der feine EQ steckt gerade wirklich im Ausgang */
+  softEqActive: boolean;
+  /** Er wird gleich nach dem Anmelden gesetzt, ohne Fenster */
+  softEqLogin: boolean;
+}
+
+/** Messwerte wie an einem Studio-Messgeraet, siehe signal.rs */
+export interface SignalInfo {
+  /** LUFS: 0,4 s, 3 s und seit dem Zuruecksetzen; -120 = Stille */
+  momentary: number;
+  shortTerm: number;
+  integrated: number;
+  /** dBTP seit dem Zuruecksetzen */
+  truePeak: number;
+  rmsL: number;
+  rmsR: number;
+  crest: number;
+  /** 1 = beide Seiten gleich, -1 = gegenphasig */
+  correlation: number;
+}
+
+export interface ToneSettings {
+  kind: "sinus" | "durchlauf" | "rauschen";
+  hz: number;
+  db: number;
+  side: "beide" | "links" | "rechts" | "gegen";
+}
+
+export interface TechGroup {
+  title: string;
+  rows: [string, string][];
 }
 
 export interface AudioTelemetry {
+  /** 128 Baender von 24 Hz bis 19,5 kHz, 0 … 1 */
   spectrum: number[];
   peakL: number;
   peakR: number;
@@ -229,6 +264,9 @@ export interface AudioTelemetry {
   dsp: DspTelemetry | null;
   /** Ein anderes Programm nimmt gerade "What U Hear" auf */
   dspBlocked: boolean;
+  signal: SignalInfo;
+  /** links, rechts, links, … -127 bis 127, nur bei offenem Bereich "Messen" */
+  scope: number[];
 }
 
 export interface DspTelemetry {
@@ -237,6 +275,8 @@ export interface DspTelemetry {
   peakL: number;
   peakR: number;
   clip: boolean;
+  signal: SignalInfo;
+  scope: number[];
 }
 
 export interface UserProfile {
@@ -261,6 +301,7 @@ export interface UserProfile {
   eqBandsDb: number[];
   dacFilter: number | null;
   directMode: boolean | null;
+  softEq?: SoftEq | null;
 }
 
 export const EQ_LABELS = ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"] as const;

@@ -1,5 +1,6 @@
 //! Was die App sich zwischen zwei Starts merkt (~/.config/ae5-studio/settings.json).
 
+use crate::audio::soft_eq::SoftEq;
 use crate::hal::models::{RgbZoneConfig, SavedControl};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -33,6 +34,9 @@ pub struct Settings {
     /// Nicht hinter dem DSP messen, damit andere Programme "What U Hear" aufnehmen koennen
     pub dsp_meter_off: bool,
     pub rgb: Option<StoredRgb>,
+    pub soft_eq: SoftEq,
+    /// Beim allerersten Start wurde alles ausser dem EQ ausgeschaltet
+    pub only_eq_done: bool,
     /// Letzter Reglerstand, solange die Karte gesund war
     pub last_good: Vec<SavedControl>,
 }

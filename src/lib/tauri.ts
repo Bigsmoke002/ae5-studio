@@ -6,8 +6,11 @@ import type {
   HealthState,
   RgbState,
   RgbZoneConfig,
+  TechGroup,
+  ToneSettings,
   UserProfile,
 } from "../types/ae5";
+import type { SoftEq } from "./softeq";
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -56,6 +59,14 @@ export const tauriApi = {
     invoke("delete_profile", { id }),
   applyProfile: (profile: UserProfile): Promise<Ae5FullState> =>
     invoke("apply_profile", { profile }),
+
+  setSoftEq: (eq: SoftEq): Promise<Ae5FullState> => invoke("set_soft_eq", { eq }),
+  setSoftEqLogin: (on: boolean): Promise<Ae5FullState> => invoke("set_soft_eq_login", { on }),
+  onlyEq: (): Promise<Ae5FullState> => invoke("only_eq_now"),
+  setTone: (tone: ToneSettings | null): Promise<void> => invoke("set_tone", { tone }),
+  getTech: (): Promise<TechGroup[]> => invoke("get_tech"),
+  watchScope: (open: boolean): Promise<void> => invoke("watch_scope", { open }),
+  resetLoudness: (): Promise<void> => invoke("reset_loudness"),
 
   watchLight: (open: boolean): Promise<void> => invoke("watch_light", { open }),
 

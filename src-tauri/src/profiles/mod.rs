@@ -32,6 +32,7 @@ pub fn builtin_profiles() -> Vec<UserProfile> {
             eq_bands_db: [0.0; 10],
             dac_filter: Some(1),
             direct_mode: Some(true),
+            soft_eq: None,
         },
         UserProfile {
             id: "builtin-music-warmth".into(),
@@ -55,6 +56,7 @@ pub fn builtin_profiles() -> Vec<UserProfile> {
             eq_bands_db: [3.0, 3.0, 2.0, 0.0, -1.0, -1.0, 0.0, 1.0, 2.0, 2.0],
             dac_filter: Some(0),
             direct_mode: Some(false),
+            soft_eq: None,
         },
         UserProfile {
             id: "builtin-fps-tactical".into(),
@@ -78,6 +80,7 @@ pub fn builtin_profiles() -> Vec<UserProfile> {
             eq_bands_db: [-4.0, -3.0, -2.0, 0.0, 1.0, 3.0, 5.0, 6.0, 4.0, 2.0],
             dac_filter: Some(2),
             direct_mode: Some(false),
+            soft_eq: None,
         },
         UserProfile {
             id: "builtin-cinema-51".into(),
@@ -101,6 +104,7 @@ pub fn builtin_profiles() -> Vec<UserProfile> {
             eq_bands_db: [4.0, 3.0, 1.0, 0.0, 0.0, 1.0, 2.0, 2.0, 1.0, 0.0],
             dac_filter: Some(1),
             direct_mode: Some(false),
+            soft_eq: None,
         },
         UserProfile {
             id: "builtin-night-mode".into(),
@@ -124,6 +128,7 @@ pub fn builtin_profiles() -> Vec<UserProfile> {
             eq_bands_db: [-4.0, -3.0, -1.0, 0.0, 1.0, 2.0, 3.0, 2.0, 0.0, -1.0],
             dac_filter: Some(1),
             direct_mode: Some(false),
+            soft_eq: None,
         },
         UserProfile {
             id: "builtin-dt990-tame".into(),
@@ -147,6 +152,7 @@ pub fn builtin_profiles() -> Vec<UserProfile> {
             eq_bands_db: [3.0, 2.0, 0.0, -2.0, -1.0, 0.0, 1.0, -1.0, -5.0, -2.0],
             dac_filter: Some(1),
             direct_mode: Some(false),
+            soft_eq: None,
         },
         // Aus Messungen berechnet (AutoEq-Verfahren, Ziel Harman), auf ganze dB gerundet und so
         // weit gesenkt, dass kein Band ueber 0 dB liegt: neutraler, ohne lauter zu werden.
@@ -178,6 +184,7 @@ fn eq_only(id: &str, name: &str, bands: [f32; 10]) -> UserProfile {
         eq_bands_db: bands,
         dac_filter: None,
         direct_mode: Some(false),
+        soft_eq: None,
     }
 }
 

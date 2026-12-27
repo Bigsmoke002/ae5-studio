@@ -1,3 +1,4 @@
+import { xOf } from "../lib/axis";
 import { BAND_HZ } from "../lib/measurements";
 
 /** Zeichenflaeche des EQ: 1000 x 500, jeder Regler hat eine Spalte von 100. */
@@ -45,7 +46,7 @@ export function calm(p: [number, number][], start = "M"): string {
   return d;
 }
 
-const BAND_X = BAND_HZ.map((hz) => (Math.log2(hz / 1000) + 5.5) * 100);
+const BAND_X = BAND_HZ.map((hz) => xOf(hz) * W);
 
 /** Gemessene Wirkung je Band; Luecken, wo zu wenig Ton da ist */
 export function effectPath(values: readonly (number | null)[], range: number): string {
@@ -62,15 +63,4 @@ export function effectPath(values: readonly (number | null)[], range: number): s
     pen = true;
   });
   return d;
-}
-
-/** Spektrum als weiche Linie, Werte 0 … 1 */
-export function spectrumPath(values: readonly number[]): string {
-  const p = values.map((v, i): [number, number] => [BAND_X[i], H - Math.max(0.002, v) * 430]);
-  let d = `M0 ${p[0][1].toFixed(0)} L${p[0][0].toFixed(1)} ${p[0][1].toFixed(1)}`;
-  for (let i = 1; i < p.length - 1; i++) {
-    const [x, y] = p[i];
-    d += `Q${x.toFixed(1)} ${y.toFixed(1)} ${((x + p[i + 1][0]) / 2).toFixed(1)} ${((y + p[i + 1][1]) / 2).toFixed(1)}`;
-  }
-  return `${d}L${W} ${p[p.length - 1][1].toFixed(0)}`;
 }

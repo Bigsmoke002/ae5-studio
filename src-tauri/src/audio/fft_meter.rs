@@ -1,5 +1,6 @@
 use crate::health::known_bdf;
 use crate::audio::pipewire::{find_ae5_monitor_source, tool};
+use crate::audio::signal::{SignalInfo, SignalMeter};
 use crate::hal::models::{AudioTelemetry, DspTelemetry};
 use rustfft::{num_complex::Complex, Fft, FftPlanner};
 use std::collections::VecDeque;
@@ -13,7 +14,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub const FFT_SIZE: usize = 4096;
+/// Baender fuer die Lautheit
 pub const NUM_BANDS: usize = 64;
+/// Feinere Baender fuer die Anzeige. Unter `FINE_BELOW` rechnet eine doppelt so lange FFT,
+/// sonst waere der Bass eine Treppe.
+pub const NUM_SHOWN: usize = 128;
+const LONG_FFT: usize = 8192;
+const FINE_BELOW: f32 = 700.0;
 pub const SAMPLE_RATE: f32 = 48000.0;
 /// Neue Stereo-Abtastwerte je Durchlauf, rund 47 Durchlaeufe pro Sekunde
 pub const CHUNK: usize = 1024;
@@ -31,17 +38,22 @@ pub struct AudioEnergy {
     pub peak: f32,
 }
 
-/// Rechnet laufendes Stereo in 64 Baender um: einmal schnell fuer die Anzeige, einmal als
-/// echte Leistung in dBFS fuer die Lautheit.
+/// Rechnet laufendes Stereo in Baender um: 128 schnelle fuer die Anzeige und 64 mit der echten
+/// Leistung in dBFS fuer die Lautheit.
 pub struct BandMeter {
     fft: Arc<dyn Fft<f32>>,
+    long_fft: Arc<dyn Fft<f32>>,
     window: Vec<f32>,
+    long_window: Vec<f32>,
+    /// Anzeige: untere Kante, Mitte und obere Kante je Band in Hz
+    shown_hz: Vec<(f32, f32, f32)>,
     /// je Band: erste und letzte Linie und der Anteil, der wirklich ins Band faellt
     bins: Vec<(usize, usize, f32)>,
     // Links als Realteil, rechts als Imaginaerteil: eine FFT liefert beide Kanaele, ohne dass
     // sich gegenphasige Anteile ausloeschen.
     ring: Vec<Complex<f32>>,
     buf: Vec<Complex<f32>>,
+    long_buf: Vec<Complex<f32>>,
     pub shown: Vec<f32>,
     pub power: Vec<f32>,
     past: VecDeque<Vec<f32>>,
@@ -64,13 +76,20 @@ impl BandMeter {
             .collect();
         Self {
             fft: FftPlanner::<f32>::new().plan_fft_forward(FFT_SIZE),
-            window: (0..FFT_SIZE)
-                .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / FFT_SIZE as f32).cos())
+            long_fft: FftPlanner::<f32>::new().plan_fft_forward(LONG_FFT),
+            window: hann(FFT_SIZE),
+            long_window: hann(LONG_FFT),
+            shown_hz: (0..NUM_SHOWN)
+                .map(|b| {
+                    let at = |x: f32| F_MIN * (F_MAX / F_MIN).powf(x / NUM_SHOWN as f32);
+                    (at(b as f32), at(b as f32 + 0.5), at(b as f32 + 1.0))
+                })
                 .collect(),
             bins,
-            ring: vec![Complex::default(); FFT_SIZE],
+            ring: vec![Complex::default(); LONG_FFT],
             buf: vec![Complex::default(); FFT_SIZE],
-            shown: vec![0.0; NUM_BANDS],
+            long_buf: vec![Complex::default(); LONG_FFT],
+            shown: vec![0.0; NUM_SHOWN],
             power: vec![0.0; NUM_BANDS],
             past: VecDeque::with_capacity(MEAN_BLOCKS),
         }
@@ -79,11 +98,15 @@ impl BandMeter {
     pub fn push(&mut self, frames: &[Complex<f32>]) {
         let n = frames.len();
         self.ring.copy_within(n.., 0);
-        self.ring[FFT_SIZE - n..].copy_from_slice(frames);
-        for ((b, r), w) in self.buf.iter_mut().zip(&self.ring).zip(&self.window) {
+        self.ring[LONG_FFT - n..].copy_from_slice(frames);
+        for ((b, r), w) in self.buf.iter_mut().zip(&self.ring[LONG_FFT - FFT_SIZE..]).zip(&self.window) {
+            *b = r * w;
+        }
+        for ((b, r), w) in self.long_buf.iter_mut().zip(&self.ring).zip(&self.long_window) {
             *b = r * w;
         }
         self.fft.process(&mut self.buf);
+        self.long_fft.process(&mut self.long_buf);
 
         // Mittel aus links und rechts; ein Sinus mit Vollausschlag auf beiden Kanaelen ergibt
         // zusammen 1,0. Die Summe der quadrierten Hann-Fensterwerte ist 3/8 * N.
@@ -94,17 +117,17 @@ impl BandMeter {
         };
         let norm = 4.0 / (FFT_SIZE as f32 * FFT_SIZE as f32 * 0.375);
         for (i, &(lo, hi, share)) in self.bins.iter().enumerate() {
-            let (mut peak, mut sum) = (0.0f32, 0.0f32);
+            let mut sum = 0.0f32;
             for k in lo..hi {
-                let p = 0.25 * norm * (self.buf[k].norm_sqr() + self.buf[FFT_SIZE - k].norm_sqr());
-                peak = peak.max(p);
-                sum += p;
+                sum += 0.25 * norm * (self.buf[k].norm_sqr() + self.buf[FFT_SIZE - k].norm_sqr());
             }
             block[i] = sum * share;
-
-            // Anzeige: -80 … 0 dB, zu den Hoehen hin leicht angehoben
-            let db = 10.0 * (peak + 1e-12).log10();
-            let tilt = i as f32 / NUM_BANDS as f32 * 5.5;
+        }
+        // Anzeige: -80 … 0 dB, zu den Hoehen hin leicht angehoben
+        for (i, &(lo, mid, hi)) in self.shown_hz.iter().enumerate() {
+            let buf = if mid < FINE_BELOW { &self.long_buf } else { &self.buf };
+            let db = peak_db(buf, lo, mid, hi);
+            let tilt = i as f32 / NUM_SHOWN as f32 * 5.5;
             let v = ((db + tilt + 80.0) / 80.0).clamp(0.0, 1.0);
             let k = if v > self.shown[i] { 0.65 } else { 0.18 };
             self.shown[i] += (v - self.shown[i]) * k;
@@ -132,7 +155,28 @@ impl Default for BandMeter {
     }
 }
 
-/// 20-mal pro Sekunde gehen diese Zahlen als Text an die Oberflaeche: kurz halten.
+fn hann(n: usize) -> Vec<f32> {
+    (0..n).map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / n as f32).cos()).collect()
+}
+
+/// Staerkste Linie zwischen `lo` und `hi`. Ist das Band schmaler als eine Linie, wird zwischen den
+/// Nachbarn gemittelt, damit die Kurve im Bass weich bleibt.
+fn peak_db(buf: &[Complex<f32>], lo: f32, mid: f32, hi: f32) -> f32 {
+    let n = buf.len();
+    let hz = SAMPLE_RATE / n as f32;
+    let norm = 1.0 / (n as f32 * n as f32 * 0.375);
+    let db = |k: usize| 10.0 * (norm * (buf[k].norm_sqr() + buf[n - k].norm_sqr()) + 1e-12).log10();
+    let (a, b) = ((lo / hz).ceil() as usize, (hi / hz).floor() as usize);
+    if a >= 1 && b > a {
+        return (a..=b.min(n / 2 - 1)).map(db).fold(-120.0, f32::max);
+    }
+    let x = (mid / hz).max(1.0);
+    let k = (x as usize).min(n / 2 - 2);
+    let t = x - k as f32;
+    db(k) * (1.0 - t) + db(k + 1) * t
+}
+
+/// 30-mal pro Sekunde gehen diese Zahlen als Text an die Oberflaeche: kurz halten.
 fn rounded(v: f32, steps: f32) -> f32 {
     (v * steps).round() / steps
 }
@@ -142,6 +186,25 @@ struct Levels {
     hold: [f32; 2],
     rms: [f32; 2],
     clip_until: [Instant; 2],
+    signal: SignalInfo,
+    /// letzte Abtastwerte links/rechts fuer das Stereobild, nur solange es jemand sieht
+    scope: Vec<i8>,
+}
+
+/// Der Bereich "Messen" ist offen und zeigt das Stereobild.
+pub static SCOPE_OPEN: AtomicBool = AtomicBool::new(false);
+const SCOPE_POINTS: usize = 256;
+
+fn scope_points(frames: &[Complex<f32>]) -> Vec<i8> {
+    let peak = frames.iter().map(|f| f.re.abs().max(f.im.abs())).fold(0.0, f32::max);
+    if peak < 1e-5 {
+        return Vec::new();
+    }
+    frames
+        .iter()
+        .step_by(CHUNK / SCOPE_POINTS)
+        .flat_map(|f| [f.re, f.im].map(|v| (v / peak * 127.0) as i8))
+        .collect()
 }
 
 /// Liest Stereo als float32 und meldet nach jedem Block den Stand, bis der Strom endet oder
@@ -150,7 +213,14 @@ fn measure(out: &mut impl Read, clip_at: f32, mut each: impl FnMut(&BandMeter, &
     let mut meter = BandMeter::new();
     let mut bytes = vec![0u8; CHUNK * 8];
     let mut frames = vec![Complex::<f32>::default(); CHUNK];
-    let mut lv = Levels { hold: [0.0; 2], rms: [0.0; 2], clip_until: [Instant::now(); 2] };
+    let mut signal = SignalMeter::new();
+    let mut lv = Levels {
+        hold: [0.0; 2],
+        rms: [0.0; 2],
+        clip_until: [Instant::now(); 2],
+        signal: SignalInfo::default(),
+        scope: Vec::new(),
+    };
     while out.read_exact(&mut bytes).is_ok() {
         let mut peak = [0.0f32; 2];
         let mut sum = [0.0f32; 2];
@@ -174,6 +244,9 @@ fn measure(out: &mut impl Read, clip_at: f32, mut each: impl FnMut(&BandMeter, &
             }
         }
         meter.push(&frames);
+        signal.push(frames.iter().map(|f| [f.re, f.im]));
+        lv.signal = signal.info.clone();
+        lv.scope = if SCOPE_OPEN.load(Ordering::Relaxed) { scope_points(&frames) } else { Vec::new() };
         if !each(&meter, &lv) {
             break;
         }
@@ -223,7 +296,7 @@ impl Hear {
 
 fn idle(label: &str) -> AudioTelemetry {
     AudioTelemetry {
-        spectrum: vec![0.0; NUM_BANDS],
+        spectrum: vec![0.0; NUM_SHOWN],
         peak_l: 0.0,
         peak_r: 0.0,
         rms_l: 0.0,
@@ -234,6 +307,8 @@ fn idle(label: &str) -> AudioTelemetry {
         from_ae5: false,
         source_label: label.to_string(),
         active: false,
+        signal: SignalInfo::default(),
+        scope: Vec::new(),
         dsp: None,
         dsp_blocked: false,
     }
@@ -297,9 +372,9 @@ impl FftMeterHandle {
                                 meter.shown[r].iter().sum::<f32>() / n
                             };
                             *energy.lock().unwrap() = AudioEnergy {
-                                bass: avg(0..14),
-                                mid: avg(14..40),
-                                high: avg(40..NUM_BANDS),
+                                bass: avg(0..28),
+                                mid: avg(28..80),
+                                high: avg(80..NUM_SHOWN),
                                 peak: lv.hold[0].max(lv.hold[1]),
                             };
                             let now = Instant::now();
@@ -315,6 +390,8 @@ impl FftMeterHandle {
                                 from_ae5,
                                 source_label: label.clone(),
                                 active: true,
+                                signal: lv.signal.clone(),
+                                scope: lv.scope.clone(),
                                 dsp: None,
                                 dsp_blocked: false,
                             };
@@ -366,6 +443,8 @@ impl FftMeterHandle {
                                         peak_l: lv.hold[0].min(1.0),
                                         peak_r: lv.hold[1].min(1.0),
                                         clip: now < lv.clip_until[0] || now < lv.clip_until[1],
+                                        signal: lv.signal.clone(),
+                                        scope: lv.scope.clone(),
                                     });
                                     running.load(Ordering::Relaxed) && hear.may_run() && on_card()
                                 });
@@ -424,6 +503,27 @@ impl Drop for FftMeterHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shown_peak_sits_at_the_right_place_even_in_the_bass() {
+        for f in [40.0f32, 100.0, 400.0, 1000.0, 8000.0] {
+            let mut m = BandMeter::new();
+            for b in 0..60 {
+                let frames: Vec<_> = (0..CHUNK)
+                    .map(|i| {
+                        let t = (b * CHUNK + i) as f64 / SAMPLE_RATE as f64;
+                        let s = (std::f64::consts::TAU * f as f64 * t).sin() as f32;
+                        Complex::new(s, s)
+                    })
+                    .collect();
+                m.push(&frames);
+            }
+            let top = (0..NUM_SHOWN).max_by(|&a, &b| m.shown[a].total_cmp(&m.shown[b])).unwrap();
+            let hz = m.shown_hz[top].1;
+            assert!((hz / f).log2().abs() < 0.16, "{f} Hz erscheint bei {hz}");
+            assert!(m.shown[top] > 0.96, "{f} Hz: {}", m.shown[top]);
+        }
+    }
 
     #[test]
     fn a_click_is_forgotten_after_the_window() {

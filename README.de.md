@@ -13,18 +13,23 @@ Entwickelt und getestet auf einem Rechner: AE-5 Plus, CachyOS, KDE Plasma unter 
 | Bereich | Inhalt |
 |---|---|
 | oben | Profile, Kurve A/B, Karte neu starten |
-| Mitte | 10-Band-EQ mit Live-Spektrum vor und nach der Karte, gemessene Wirkung, 23 Voreinstellungen, rote Grenze. Umschaltbar auf „Am Ohr“: dB(A) je Bereich |
-| rechts | Pegel, Lautstärke, Kopfhörer/Lautsprecher, Stumm, geschätzte dB(A) |
+| Mitte | 10-Band-EQ mit Live-Spektrum vor und nach der Karte, gemessene Wirkung, 23 Voreinstellungen, rote Grenze. Umschaltbar auf „Feiner EQ“, „Am Ohr“ (dB(A) je Bereich) und „Verlauf“ (die letzten zehn Sekunden) |
+| rechts | Pegel, Lautstärke, links und rechts getrennt, Kopfhörer/Lautsprecher, Stumm, geschätzte dB(A) |
 | Klang | Surround, Crystalizer, X-Bass, Dialog+, Smart Volume, Scout Mode, virtuelles 7.1 |
+| Feiner EQ | bis zu 20 Filter mit freier Frequenz, Stärke und Güte, Kurven von AutoEq und Equalizer APO, Crossfeed |
 | Kopfhörer | Verstärkung, DAC-Filter, Erkennung, Abtastrate, Puffer |
 | Lautsprecher | 2.0 bis 5.1, Pegel je Kanal, Bassumleitung, Kanaltest |
 | Dolby & DTS | Dolby Digital Live und DTS Connect über den optischen Ausgang |
 | Mikrofon | Eingang, Vorverstärkung, Rauschfilter, Voice Focus, 14 Stimmen |
 | Licht | LEDs auf der Karte und am Streifen, 7 Effekte |
-| Gehör | Kopfhörer wählen, Pegel, Wochenmenge, Grenze |
+| Gehör | Kopfhörer wählen, Pegel, Wochenmenge, Grenze, auf Wunsch automatisch leiser |
+| Messen | Lautheit in LUFS, Spitzen, Dynamik, Stereobild, Phase, Testton |
+| Technik | Wiedergabe, Steckplatz, Chip und PipeWire live |
 | Karte | Zustand, Neustart nach Absturz, Bericht |
 
-Regler: senkrecht ziehen, Umschalt für fein, Mausrad, Pfeiltasten, Doppelklick für den Grundwert. Ein einfacher Klick verstellt nichts.
+Regler: senkrecht ziehen, Umschalt für fein, Mausrad, Pfeiltasten, Doppelklick für den Grundwert. Ein einfacher Klick verstellt nichts. Im feinen EQ setzt ein Doppelklick einen Filter, das Mausrad ändert die Breite, Entf löscht. Strg+Z nimmt Änderungen an beiden EQs zurück.
+
+Beim ersten Start schaltet die App alle Klangeffekte aus, nur der EQ bleibt an. Der Knopf „Nur EQ“ macht das jederzeit wieder.
 
 Grau und mit „Nur mit SbAe9-Drv“ beschriftet ist, was der Kernel-Treiber nicht kann.
 
@@ -32,7 +37,9 @@ Die Lautheit ist eine Schätzung auf etwa ±5 dB. Sie ersetzt keine Messung und 
 
 **Noch ungetestet:** Dolby und DTS an einem echten Receiver, die LEDs und der Neustart nach einem echten Absturz. LED-Streifen brauchen einen Treiber, der sie unterstützt.
 
-Ansicht „Am Ohr“ mit Beispielwerten:
+„Feiner EQ“ und „Am Ohr“ mit Beispielwerten:
+
+![Feiner EQ](docs/bilder/feiner-eq.png)
 
 ![Am Ohr](docs/bilder/am-ohr.png)
 
@@ -50,7 +57,7 @@ Entfernen: `sudo pacman -Rns ae5-studio`
 
 ### Andere Distributionen
 
-Gebraucht werden Rust, [bun](https://bun.sh), Node.js und die [Voraussetzungen für Tauri 2](https://v2.tauri.app/start/prerequisites/) samt ALSA-Headern. Zur Laufzeit: `alsa-utils`, `ffmpeg`, `pactl`/`parecord`/`pacat`, `pw-metadata`, `pkexec`, `lspci` und Python 3. Dieser Weg ist nicht getestet.
+Gebraucht werden Rust, [bun](https://bun.sh), Node.js und die [Voraussetzungen für Tauri 2](https://v2.tauri.app/start/prerequisites/) samt ALSA-Headern. Zur Laufzeit: `alsa-utils`, `ffmpeg`, `pactl`/`parecord`/`pacat`, `pw-metadata`, `pw-cli`, `pkexec`, `lspci` und Python 3. Dieser Weg ist nicht getestet.
 
 ```bash
 git clone https://github.com/Bigsmoke002/ae5-studio.git
@@ -73,15 +80,21 @@ Die App selbst läuft mit normalen Rechten und geht nicht ins Internet.
 
 „What U Hear“ kann immer nur ein Programm öffnen, und AE5 Studio misst darüber mit. Zum Aufnehmen mit OBS oder `arecord` unter „Mikrofon“ den Schalter „App misst über What U Hear mit“ ausschalten.
 
+## Wenn das Fenster leer bleibt
+
+Mit manchen NVIDIA-Treibern zeichnet WebKitGTK nichts. Dann so starten: `WEBKIT_DISABLE_DMABUF_RENDERER=1 ae5-studio`. Das geht, die Anzeige wird aber deutlich langsamer.
+
+Der feine EQ braucht PipeWire 1.4 oder neuer.
+
 ## Entwickeln
 
 ```bash
 bun run dev                                     # Oberfläche mit erfundenen Werten, ohne Karte
-bun test src/lib/loudness.test.ts
+bun test src
 cd src-tauri && cargo test --lib                # mit AE-5 zusätzlich: -- --include-ignored
 ```
 
-Mehr: [Innenleben der Karte](docs/ae5-innenleben.md), [wie die Lautheit geschätzt wird](docs/lautheit.md)
+Mehr: [Innenleben der Karte](docs/ae5-innenleben.md), [der feine EQ](docs/feiner-eq.md), [wie die Lautheit geschätzt wird](docs/lautheit.md)
 
 ## Quellen und Lizenz
 

@@ -1,6 +1,6 @@
 # Maintainer: Bigsmoke002 <https://github.com/Bigsmoke002>
 pkgname=ae5-studio
-pkgver=1.0.0
+pkgver=1.1.0
 pkgrel=1
 pkgdesc="Control panel for the Creative Sound BlasterX AE-5 / AE-5 Plus"
 arch=('x86_64')
@@ -28,7 +28,7 @@ build() {
 
 check() {
   cd "$pkgname"
-  bun test src/lib/loudness.test.ts
+  bun test src
   CARGO_TARGET_DIR="$PWD/src-tauri/target" cargo test --release --locked --lib --manifest-path src-tauri/Cargo.toml
 }
 

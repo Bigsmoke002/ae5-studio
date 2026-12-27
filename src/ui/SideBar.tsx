@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { Hearing } from "../lib/hearing";
 import { verdict } from "../lib/loudness";
-import { onMeter } from "../lib/meter";
+import { animate, follow } from "../lib/motion";
 import { useStudio } from "../lib/studio";
 import { de, num } from "../lib/text";
 import { Dial } from "./controls";
@@ -19,20 +19,57 @@ function height(peak: number): number {
 
 const WORD = { ok: "in Ordnung", viel: "an der Grenze", zuviel: "zu laut" } as const;
 
+/** Ein Pegel. Verdeckt wird mit einer Klappe, die nur verschoben wird: das kostet fast nichts. */
+function Meter({ side }: { side: "L" | "R" }) {
+  const lid = useRef<HTMLDivElement>(null);
+  const tip = useRef<HTMLElement>(null);
+  useEffect(() => {
+    let now = 0;
+    let top = 0;
+    let held = 0;
+    return animate((dt, t) => {
+      const out = t.dsp ?? t;
+      const goal = height(t.active ? (side === "L" ? out.peakL : out.peakR) : 0);
+      now = follow(now, goal, dt, 0.02, 0.14);
+      held -= dt;
+      if (now >= top) {
+        top = now;
+        held = 1.2;
+      } else if (held < 0) top = Math.max(now, top - dt * 0.5);
+      if (lid.current) lid.current.style.transform = `scaleY(${(1 - now).toFixed(4)})`;
+      if (tip.current) tip.current.style.transform = `translateY(${((1 - top) * 100).toFixed(2)}%)`;
+      return Math.abs(now - goal) > 0.001 || top - now > 0.001;
+    });
+  }, [side]);
+  return (
+    <div className="meter">
+      <div ref={lid} />
+      <i ref={tip} />
+      <span>{side}</span>
+    </div>
+  );
+}
+
+/** Links und rechts einzeln leiser, direkt am Wandler der Karte. 90 am Regler "Front" sind 0 dB. */
+function Trim() {
+  const { s, int } = useStudio();
+  const [l, r = l] = s.output.frontVol;
+  const at = [l - 90, r - 90];
+  return (
+    <div className="trim" title="Links und rechts getrennt leiser, zum Beispiel wenn ein Ohr schlechter hört. Doppelklick stellt auf 0.">
+      {["Links", "Rechts"].map((name, i) => (
+        <div key={name}>
+          <Dial label={`${name} leiser`} size={46} min={-30} max={0} reset={0} value={Math.max(-30, Math.min(0, at[i]))} text={`${num(at[i])} dB`} onChange={(v) => int("front_vol", at.map((a, k) => (k === i ? v : a) + 90))} />
+          <b data-set={at[i] !== 0 || undefined}>{num(at[i])} dB</b>
+          <span>{name}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function SideBar({ hearing, openHearing }: { hearing: Hearing; openHearing: () => void }) {
   const { s, int, bool, pick } = useStudio();
-  const left = useRef<HTMLDivElement>(null);
-  const right = useRef<HTMLDivElement>(null);
-  useEffect(
-    () =>
-      onMeter((t) => {
-        const out = t.dsp ?? t;
-        for (const [el, p] of [[left, out.peakL], [right, out.peakR]] as const)
-          if (el.current) el.current.style.clipPath = `inset(${((1 - height(t.active ? p : 0)) * 100).toFixed(1)}% 0 0 0)`;
-      }),
-    []
-  );
-
   const o = s.output;
   const db = Math.round(o.masterDb);
   const limitAt = o.masterDb + hearing.steady.headroom;
@@ -47,12 +84,8 @@ export function SideBar({ hearing, openHearing }: { hearing: Hearing; openHearin
             <span key={d}>{num(d)}</span>
           ))}
         </div>
-        <div className="meter">
-          <div ref={left} />
-        </div>
-        <div className="meter">
-          <div ref={right} />
-        </div>
+        <Meter side="L" />
+        <Meter side="R" />
       </div>
       <Dial
         label="Lautstärke"
@@ -70,6 +103,7 @@ export function SideBar({ hearing, openHearing }: { hearing: Hearing; openHearin
       <div className="volume">
         {num(db)} <small>dB</small>
       </div>
+      <Trim />
       <button className="ear" onClick={openHearing} title="Einzelheiten im Bereich Gehör">
         {hearing.applies ? (
           <>

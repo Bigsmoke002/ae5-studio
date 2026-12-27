@@ -69,6 +69,7 @@ export function Ears({ hearing: h }: { hearing: Hearing }) {
       </Stack>
       <Stack>
         <Seg label="Grenze bei 40 h pro Woche" options={["80 dB(A)", "85 dB(A)"]} title="80 empfiehlt die WHO, 85 ist der Wert aus dem Arbeitsschutz" value={settings.limitDb === 85 ? 1 : 0} onPick={(i) => h.set({ limitDb: i ? 85 : 80 })} />
+        <Switch label="Automatisch leiser" on={settings.autoLower} onFlip={(autoLower) => h.set({ autoLower })} title="Senkt die Lautstärke von selbst, wenn es länger über der Grenze liegt" />
         <Switch label="Grenze im EQ zeigen" on={settings.showLine} onFlip={(showLine) => h.set({ showLine })} />
         <p className="dim" style={{ maxWidth: 200, fontSize: 13 }}>
           Etwa ±5 dB genau. {h.measured ? "Live nach EQ und Effekten gemessen." : fx ? "X-Bass, Crystalizer und die anderen Effekte zählen gerade nicht mit." : ""}

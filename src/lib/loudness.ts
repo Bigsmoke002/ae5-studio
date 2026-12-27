@@ -92,6 +92,8 @@ export interface LoudnessInput {
   eqDb: readonly number[] | null;
   /** bandsDb ist hinter dem DSP gemessen, der EQ steckt also schon darin */
   eqMeasured?: boolean;
+  /** feiner EQ je Band in dB, ebenfalls hinter dem Messpunkt vor der Karte */
+  softDb?: readonly number[] | null;
   /** Master + PCM + Front in dB */
   levelDb: number;
   gain: number;
@@ -127,7 +129,7 @@ export function analyse(i: LoudnessInput): Loudness {
   const power = new Array<number>(EQ_BANDS).fill(0);
   let electric = 0;
   for (let b = 0; b < BAND_COUNT; b++) {
-    const signal = i.bandsDb[b] + (i.eqDb && !i.eqMeasured ? eqAt(i.eqDb, BAND_HZ[b]) : 0);
+    const signal = i.bandsDb[b] + (i.eqMeasured ? 0 : (i.eqDb ? eqAt(i.eqDb, BAND_HZ[b]) : 0) + (i.softDb?.[b] ?? 0));
     electric += toPower(signal);
     const ear = signal + base + i.phone.dbPerVolt + i.phone.responseDb[b];
     // Grenzwerte gelten fuer ein Schallfeld, nicht fuer das Trommelfell.

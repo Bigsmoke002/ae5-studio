@@ -1,9 +1,12 @@
 // Nachgestellte Karte fuer den Browser. Zustaende ueber die Adresse, zum Beispiel
-// ?haengt, ?fremd (Ton laeuft woanders), ?stumm (Front zu), ?stille, ?sbae9, ?helfer, ?ohnedsp, ?uebersteuert
-import type { Ae5FullState, AudioTelemetry, UserProfile } from "../types/ae5";
+// ?haengt, ?fremd (Ton laeuft woanders), ?stumm (Front zu), ?stille, ?sbae9, ?helfer, ?ohnedsp, ?uebersteuert,
+// ?effekte (Klangeffekte an), ?fein (feiner EQ mit Filtern)
+import type { Ae5FullState, AudioTelemetry, SignalInfo, UserProfile } from "../types/ae5";
 import { withBands, withControl, type ControlKey } from "./controls";
 import { eqAt, TYPICAL_MUSIC_DB } from "./loudness";
 import { BAND_HZ } from "./measurements";
+import { NO_EQ, softAt, type SoftEq } from "./softeq";
+import { bandX } from "./axis";
 import type { Ae5Api } from "./tauri";
 
 const q = new URLSearchParams(location.search);
@@ -22,7 +25,7 @@ let s: Ae5FullState = {
   },
   jacks: { headphone: true, lineOutFront: false, lineOutClfe: false, mic: true },
   sbx: {
-    enabled: true, surroundOn: true, surround: 35, crystalizerOn: true, crystalizer: 20, bassOn: true, bass: 45,
+    enabled: true, surroundOn: on("effekte"), surround: 35, crystalizerOn: on("effekte"), crystalizer: 20, bassOn: on("effekte"), bass: 45,
     bassCrossover: 80, smartVolOn: false, smartVol: 50, smartVolMode: 0, smartVolModes: ["Normal", "Loud", "Night"],
     dialogPlusOn: false, dialogPlus: 30, scoutMode: false,
   },
@@ -40,8 +43,8 @@ let s: Ae5FullState = {
   },
   mic: {
     captureVolume: 90, captureMuted: false, micBoost: 1, micBoostOptions: ["0dB", "10dB", "20dB", "30dB"], inputSource: 0,
-    inputSourceOptions: ["Microphone", "Line In", "Front Microphone"], infxEnabled: true, noiseReduction: true,
-    noiseReductionLevel: 50, micSvm: false, svmLevel: 74, voiceFocus: true, wedgeAngle: 90, voiceFx: 0,
+    inputSourceOptions: ["Microphone", "Line In", "Front Microphone"], infxEnabled: on("effekte"), noiseReduction: on("effekte"),
+    noiseReductionLevel: 50, micSvm: false, svmLevel: 74, voiceFocus: on("effekte"), wedgeAngle: 90, voiceFx: 0,
     voiceFxOptions: ["Neutral", "Female2Male", "Male2Female", "ScrappyKid", "Elderly", "Orc", "Elf", "Dwarf", "AlienBrute", "Robot", "Marine", "Emo", "DeepVoice", "Munchkin"],
     micMonitor: false, whatUHearVolume: 90, whatUHearOn: true,
   },
@@ -73,7 +76,35 @@ let s: Ae5FullState = {
     issues: ["Der Weg zur Karte darf Strom sparen (0000:00:01.2, 0000:02:00.0, 0000:03:05.0). Das kann Abstürze begünstigen."],
   },
   keepFrontOpen: false, dspMeter: true,
+  softEq: on("fein")
+    ? {
+        on: true, preamp: -4.6, crossfeed: 0,
+        filters: [
+          { kind: "lowCut", hz: 25, db: 0, q: 0.71, on: true },
+          { kind: "lowShelf", hz: 105, db: 4.5, q: 0.7, on: true },
+          { kind: "peak", hz: 240, db: -2.3, q: 1.2, on: true },
+          { kind: "peak", hz: 1450, db: 1.8, q: 1.6, on: true },
+          { kind: "peak", hz: 3120, db: -4.4, q: 2.6, on: true },
+          { kind: "notch", hz: 5800, db: 0, q: 6, on: true },
+          { kind: "highShelf", hz: 9500, db: 2.5, q: 0.7, on: true },
+        ],
+      }
+    : NO_EQ,
+  softEqActive: on("fein"), softEqLogin: false,
 };
+
+const signal = (l: number, r: number, t: number): SignalInfo => ({
+  momentary: l ? -18.4 + Math.sin(t * 3) * 1.6 : -120, shortTerm: l ? -18.9 + Math.sin(t) * 0.5 : -120, integrated: l ? -19.2 : -120,
+  truePeak: l ? -3.1 : -120, rmsL: l ? 20 * Math.log10(l) - 14 : -120, rmsR: r ? 20 * Math.log10(r) - 14 : -120, crest: l ? 13.6 : 0,
+  correlation: l ? 0.62 + Math.sin(t * 0.7) * 0.15 : 0,
+});
+const scope = (t: number) =>
+  Array.from({ length: 256 }, (_, i) => {
+    const p = t * 90 + i * 0.13;
+    const mid = Math.sin(p) * 70 + Math.sin(p * 2.7) * 28;
+    const side = Math.sin(p * 1.31 + 1) * 24;
+    return [mid + side, mid - side];
+  }).flat();
 
 const base: Omit<UserProfile, "id" | "name" | "eqBandsDb"> = {
   category: "studio", builtin: true, sbxEnabled: true, surroundOn: false, surround: 0, crystalizerOn: false, crystalizer: 0,
@@ -87,6 +118,7 @@ let profiles: UserProfile[] = [
   { ...base, id: "d", name: "Abends am Schreibtisch", category: "custom", builtin: false, eqBandsDb: [2, 1, 0, 0, 0, 0, 0, 0, -1, -2] },
 ];
 
+const withSoft = (softEq: SoftEq) => ({ softEq, softEqActive: softEq.on });
 const done = async (n: Ae5FullState) => (s = n);
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let stepCb: (n: number) => void = () => {};
@@ -121,7 +153,25 @@ export const mockApi: Ae5Api = {
   saveProfile: async (p) => (profiles = [...profiles.filter((x) => x.id !== p.id), { ...p, builtin: false }]),
   deleteProfile: async (id) => (profiles = profiles.filter((p) => p.id !== id)),
   applyProfile: (p) =>
-    done({ ...s, eq: { ...s.eq, enabled: p.eqEnabled, bandsDb: p.eqBandsDb }, sbx: { ...s.sbx, enabled: p.sbxEnabled, surroundOn: p.surroundOn, surround: p.surround, crystalizerOn: p.crystalizerOn, crystalizer: p.crystalizer, bassOn: p.bassOn, bass: p.bass, smartVolOn: p.smartVolOn, smartVol: p.smartVol, smartVolMode: p.smartVolMode, dialogPlusOn: p.dialogPlusOn, dialogPlus: p.dialogPlus, scoutMode: false } }),
+    done({ ...s, ...withSoft(p.softEq ?? (p.builtin ? { ...s.softEq, on: false } : s.softEq)), eq: { ...s.eq, enabled: p.eqEnabled, bandsDb: p.eqBandsDb }, sbx: { ...s.sbx, enabled: p.sbxEnabled, surroundOn: p.surroundOn, surround: p.surround, crystalizerOn: p.crystalizerOn, crystalizer: p.crystalizer, bassOn: p.bassOn, bass: p.bass, smartVolOn: p.smartVolOn, smartVol: p.smartVol, smartVolMode: p.smartVolMode, dialogPlusOn: p.dialogPlusOn, dialogPlus: p.dialogPlus, scoutMode: false } }),
+  setSoftEq: (eq) => done({ ...s, ...withSoft(eq) }),
+  setSoftEqLogin: (softEqLogin) => done({ ...s, softEqLogin }),
+  onlyEq: () =>
+    done({
+      ...s,
+      sbx: { ...s.sbx, enabled: true, surroundOn: false, crystalizerOn: false, bassOn: false, smartVolOn: false, dialogPlusOn: false, scoutMode: false },
+      eq: { ...s.eq, enabled: true },
+      mic: { ...s.mic, infxEnabled: false, noiseReduction: false, micSvm: false, voiceFocus: false, voiceFx: 0 },
+      softEq: { ...s.softEq, crossfeed: 0 },
+    }),
+  setTone: async () => {},
+  getTech: async () => [
+    { title: "Wiedergabe", rows: [["Zustand", "läuft"], ["Format", "S32"], ["Abtastrate", "48000 Hz"], ["Kanäle", "2"], ["Periode", "256 Werte, 5,3 ms"], ["Puffer", "32768 Werte, 682,7 ms"], ["Davon voll", `${900 + Math.round(Math.random() * 200)} Werte, 20,1 ms`], ["PipeWire-Takt", "512 Werte, 2,7 ms"]] },
+    { title: "Steckplatz", rows: [["Verbindung", "2,5 GT/s, 1 Leitung"], ["Stromzustand", "wach"], ["Stromsparen", "default"], ["Behobene Fehler", "0"], ["Schwere Fehler", "0"], ["Interrupts", "120934 (IRQ 78)"], ["Speicher", "BAR0 0xfc704000, 16 KB"], ["Speicher", "BAR2 0xfc700000, 16 KB"]] },
+    { title: "Chip und Treiber", rows: [["Codec", "CA0132"], ["Kennung", "0x11020011"], ["Untersystem", "0x11020191"], ["Revision", "0x100918"], ["Wandler links", "−10 dB (0x50)"], ["Wandler rechts", "−10 dB (0x50)"], ["Kernel", "6.18.68-1-cachyos-lts"], ["ALSA", "k6.18.68-1-cachyos-lts"]] },
+  ],
+  watchScope: async () => {},
+  resetLoudness: async () => {},
   onTelemetry: async (cb) => {
     const id = setInterval(() => {
       const t = performance.now() / 1000;
@@ -129,27 +179,30 @@ export const mockApi: Ae5Api = {
       const quiet = on("stille") || on("haengt");
       const level = quiet ? 0 : 0.6 + 0.12 * Math.sin(t * 4.1) + beat * 0.12;
       const tel: AudioTelemetry = {
-        spectrum: Array.from({ length: 64 }, (_, i) => {
-          const x = i / 63;
-          return quiet ? 0 : Math.min(1, Math.max(0, 0.82 - 0.45 * x ** 1.5 + 0.05 * Math.sin(i * 0.9 + t * 2.3) + 0.05 * Math.sin(i * 1.7 - t * 3.7) + (x < 0.25 ? beat * 0.12 : 0)));
+        spectrum: Array.from({ length: 128 }, (_, i) => {
+          const x = i / 127;
+          const rough = 0.05 * Math.sin(i * 0.45 + t * 2.3) + 0.05 * Math.sin(i * 0.85 - t * 3.7) + 0.02 * Math.sin(i * 2.1 + t * 7);
+          return quiet ? 0 : Math.min(1, Math.max(0, 0.82 - 0.45 * x ** 1.5 + rough + (x < 0.25 ? beat * 0.12 : 0)));
         }),
         peakL: level, peakR: level * 0.96, rmsL: level * 0.4, rmsR: level * 0.4, clipL: false, clipR: false,
         bandsDb: TYPICAL_MUSIC_DB.map((d) => (quiet ? -120 : d + Math.sin(t) * 0.8)),
         fromAe5: !on("fremd"), sourceLabel: "AE-5", active: !on("haengt"),
-        dsp: null, dspBlocked: on("ohnedsp"),
+        dsp: null, dspBlocked: on("ohnedsp"), signal: signal(level, level * 0.96, t), scope: quiet ? [] : scope(t),
       };
       if (s.dspMeter && !on("ohnedsp") && !on("haengt")) {
         // ungefaehr das, was an der echten Karte gemessen wurde
-        const add = BAND_HZ.map((f, i) => {
+        const change = (f: number, i: number) => {
           const x = s.sbx.enabled ? 1 : 0;
           const bass = s.sbx.bassOn ? s.sbx.bass * 0.33 * Math.exp(-(Math.log2(f / 62) ** 2) * 1.4) : 0;
           const crystal = s.sbx.crystalizerOn ? s.sbx.crystalizer * (0.02 + (f > 1500 ? 0.05 : 0) + (f < 50 ? 0.04 : 0)) : 0;
-          return x * (bass + crystal + (s.eq.enabled ? eqAt(s.eq.bandsDb, f) : 0) + 0.3 * Math.sin(i + t)) + (s.output.pcmVolume - 255) * 0.2;
-        });
+          return x * (bass + crystal + (s.eq.enabled ? eqAt(s.eq.bandsDb, f) : 0) + 0.3 * Math.sin(i + t)) + softAt(s.softEq, f, 48000) + (s.output.pcmVolume - 255) * 0.2;
+        };
+        const add = BAND_HZ.map(change);
         tel.dsp = {
-          spectrum: tel.spectrum.map((v, i) => (quiet ? 0 : Math.max(0, Math.min(1, v + add[i] / 80)))),
+          spectrum: tel.spectrum.map((v, i) => (quiet ? 0 : Math.max(0, Math.min(1, v + change(1000 * 2 ** (bandX(i, 128) * 10 - 5.5), i / 2) / 80)))),
           bandsDb: tel.bandsDb.map((d, i) => d + add[i]),
           peakL: Math.min(1, level * 1.12), peakR: Math.min(1, level * 1.08), clip: on("uebersteuert"),
+          signal: tel.signal, scope: tel.scope,
         };
       }
       cb(tel);

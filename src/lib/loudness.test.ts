@@ -14,6 +14,13 @@ const base: LoudnessInput = {
   bandsDb: TYPICAL_MUSIC_DB, eqDb: flat, levelDb: -30, gain: 0, phone: SUPERMIX_5, offsetDb: 0, limitDb: 80,
 };
 
+test("Feiner EQ zaehlt mit, aber nur wenn er nicht schon gemessen ist", () => {
+  const soft = BAND_HZ.map(() => -6);
+  const plain = analyse(base).total;
+  expect(analyse({ ...base, softDb: soft }).total).toBeCloseTo(plain - 6, 5);
+  expect(analyse({ ...base, softDb: soft, eqMeasured: true }).total).toBeCloseTo(plain, 5);
+});
+
 describe("Messdaten", () => {
   test("alle Tabellen sind vollstaendig und normiert", () => {
     for (const t of [BAND_HZ, SUPERMIX5_DB, DT700PROX_DB, DIFFUSE_FIELD_DB, A_WEIGHT_DB]) expect(t.length).toBe(BAND_COUNT);

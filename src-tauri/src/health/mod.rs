@@ -1,3 +1,5 @@
+pub mod tech;
+
 use crate::hal::models::{HealthState, PcieBridgeInfo};
 use anyhow::{anyhow, Result};
 use std::fs;

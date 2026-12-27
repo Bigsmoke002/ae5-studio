@@ -66,6 +66,17 @@ pub fn find_ae5_sink(pci_bdf: &str) -> Option<(String, Vec<String>)> {
     })
 }
 
+/// Nummer des Ausgangs in PipeWire, seine laufende Nummer (die Nummer allein wird wiederverwendet)
+/// und wie viele Kanaele er hat
+pub fn ae5_node(pci_bdf: &str) -> Option<(u32, String, usize)> {
+    let bdf = norm(pci_bdf);
+    let sinks = list_sinks();
+    let s = sinks.iter().find(|s| is_ae5(&text(s, "name"), &bdf))?;
+    let props = s.get("properties")?;
+    let id = text(props, "object.id").parse().ok()?;
+    Some((id, text(props, "object.serial"), text(s, "channel_map").split(',').count()))
+}
+
 /// Karten-Block aus `pactl list cards`
 pub fn parse_card(raw: &str, bdf_norm: &str) -> Option<(String, String, Vec<PipeWireProfile>)> {
     for block in raw.split("Card #") {

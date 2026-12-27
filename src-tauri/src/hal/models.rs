@@ -1,3 +1,4 @@
+use crate::audio::{signal::SignalInfo, soft_eq::SoftEq};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -251,12 +252,18 @@ pub struct Ae5FullState {
     pub keep_front_open: bool,
     /// Die App misst hinter dem DSP mit
     pub dsp_meter: bool,
+    pub soft_eq: SoftEq,
+    /// Der feine EQ steckt gerade wirklich im Ausgang
+    pub soft_eq_active: bool,
+    /// Den feinen EQ gleich nach dem Anmelden setzen, ohne Fenster
+    pub soft_eq_login: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioTelemetry {
-    pub spectrum: Vec<f32>, // 64 logarithmic bands 0.0..1.0
+    /// 128 Baender, 0 … 1
+    pub spectrum: Vec<f32>,
     pub peak_l: f32,
     pub peak_r: f32,
     pub rms_l: f32,
@@ -269,6 +276,9 @@ pub struct AudioTelemetry {
     pub from_ae5: bool,
     pub source_label: String,
     pub active: bool,
+    pub signal: SignalInfo,
+    /// links, rechts, links, … von -127 bis 127, nur wenn der Bereich "Messen" offen ist
+    pub scope: Vec<i8>,
     /// Derselbe Ton nach EQ und Effekten, falls "What U Hear" frei ist
     pub dsp: Option<DspTelemetry>,
     /// Ein anderes Programm nimmt gerade "What U Hear" auf
@@ -285,6 +295,8 @@ pub struct DspTelemetry {
     pub peak_r: f32,
     /// Der DSP hat gerade abgeschnitten
     pub clip: bool,
+    pub signal: SignalInfo,
+    pub scope: Vec<i8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -311,6 +323,9 @@ pub struct UserProfile {
     pub eq_bands_db: [f32; 10],
     pub dac_filter: Option<usize>,
     pub direct_mode: Option<bool>,
+    /// Fehlt in Profilen aus Version 1.0, dann bleibt der feine EQ, wie er ist.
+    #[serde(default)]
+    pub soft_eq: Option<SoftEq>,
 }
 
 /// Ein gemerkter Mixer-Regler

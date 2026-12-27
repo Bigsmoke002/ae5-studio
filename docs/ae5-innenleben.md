@@ -44,7 +44,7 @@ Programm
 
 Vier Folgerungen, die man den Reglern nicht ansieht:
 
-1. **Kopfhörer und Front teilen sich den Wandler `0x02`.** „Front“ stumm heißt darum auch: Kopfhörer stumm. Siehe Abschnitt 9.
+1. **Kopfhörer und Front teilen sich den Wandler `0x02`.** „Front“ stumm heißt darum auch: Kopfhörer stumm. Siehe Abschnitt 9. „Front“ hat zwei Kanäle: 90,89 am Regler ergibt `0x50 0x4f` am Wandler, die rechte Seite ist also genau 1 dB leiser. Darauf beruht die getrennte Lautstärke für links und rechts. [M]
 2. **Der DAC selbst steht immer auf 0 dB.** Die Lautstärke liegt im Verstärker von Knoten `0x02` und im DSP. [L, S]
 3. **Der EQ hat keine Reserve.** Der Treiber setzt die DSP-Aussteuerreserve (`0x96/0x3c`) auf 0 und reicht die EQ-Vorverstärkung (`0x96/0x0a`) nicht als Regler heraus. Anheben kann also übersteuern. [L]
 4. **Dolby und DTS rechnet nicht die Karte.** Auch unter Windows macht das der Prozessor. Die Karte schickt nur den fertigen IEC-61937-Strom durch den optischen Ausgang; Knoten `0x05` und `0x06` melden dafür `PCM AC3`. [K]

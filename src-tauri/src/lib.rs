@@ -7,11 +7,14 @@ pub mod rgb;
 pub mod settings;
 
 use alsa::PollDescriptors;
-use audio::fft_meter::FftMeterHandle;
+use audio::fft_meter::{FftMeterHandle, SCOPE_OPEN};
 use audio::pipewire;
+use audio::soft_eq::{ApplySoftEq, SoftEq};
+use audio::tone::{TonePlayer, ToneSettings};
 use encoder::SurroundEncoderManager;
 use hal::alsa_backend::AlsaHal;
 use hal::models::*;
+use health::tech::{tech_info, TechGroup};
 use health::{harden_pcie_chain, inspect_health, is_helper_installed, known_bdf, recover_pcie_card};
 use rgb::RgbEngine;
 use settings::{ScoutMemory, SettingsStore, StoredRgb};
@@ -39,9 +42,17 @@ pub struct AppState {
     pub recovering: AtomicBool,
     /// Der Bereich "Licht" ist offen und zeigt die Vorschau
     pub light_open: AtomicBool,
+    pub soft_eq: ApplySoftEq,
+    pub tone: TonePlayer,
 }
 
 impl AppState {
+    /// Merkt sich den feinen EQ und setzt ihn in den Ausgang.
+    fn use_soft_eq(&self, eq: SoftEq) -> Result<(), String> {
+        self.settings.update(|s| s.soft_eq = eq.clone());
+        self.soft_eq.apply(&eq, &known_bdf()).map(|_| ()).map_err(|e| e.to_string())
+    }
+
     fn build_full_state(&self) -> Ae5FullState {
         self.build_state_inner(true)
     }
@@ -112,6 +123,9 @@ impl AppState {
             health: health_state,
             keep_front_open: stored.keep_front_open,
             dsp_meter: !stored.dsp_meter_off,
+            soft_eq: stored.soft_eq,
+            soft_eq_active: self.soft_eq.is_applied(),
+            soft_eq_login: login_file().is_some_and(|p| p.exists()),
         }
     }
 
@@ -451,6 +465,115 @@ fn set_ae5_default_sink(state: State<'_, Arc<AppState>>) -> Result<Ae5FullState,
 #[tauri::command(async)]
 fn watch_light(state: State<'_, Arc<AppState>>, open: bool) {
     state.light_open.store(open, Ordering::Relaxed);
+}
+
+#[tauri::command(async)]
+fn watch_scope(open: bool) {
+    SCOPE_OPEN.store(open, Ordering::Relaxed);
+}
+
+/// Lautheit "gesamt" und hoechste Spitze neu beginnen
+#[tauri::command(async)]
+fn reset_loudness() {
+    audio::signal::RESTART.fetch_add(1, Ordering::Relaxed);
+}
+
+#[tauri::command(async)]
+fn set_soft_eq(state: State<'_, Arc<AppState>>, eq: SoftEq) -> Result<Ae5FullState, String> {
+    state.use_soft_eq(eq.tidy())?;
+    Ok(state.build_fast_state())
+}
+
+/// Eintrag im Autostart, der nur den feinen EQ setzt und sich gleich wieder beendet
+fn login_file() -> Option<std::path::PathBuf> {
+    Some(dirs::config_dir()?.join("autostart").join("ae5-studio-eq.desktop"))
+}
+
+#[tauri::command(async)]
+fn set_soft_eq_login(state: State<'_, Arc<AppState>>, on: bool) -> Result<Ae5FullState, String> {
+    let file = login_file().ok_or("Kein Ordner für Einstellungen gefunden.")?;
+    let write = || -> std::io::Result<()> {
+        if !on {
+            return if file.exists() { std::fs::remove_file(&file) } else { Ok(()) };
+        }
+        std::fs::create_dir_all(file.parent().unwrap())?;
+        let exe = std::env::current_exe()?;
+        std::fs::write(
+            &file,
+            format!(
+                "[Desktop Entry]\nType=Application\nName=AE5 Studio, feiner EQ\nComment=Setzt nach dem Anmelden den feinen EQ und beendet sich\nExec=\"{}\" {SET_EQ}\nIcon=ae5-studio\nNoDisplay=true\nTerminal=false\n",
+                exe.display()
+            ),
+        )
+    };
+    write().map_err(|e| format!("Autostart nicht geändert: {e}"))?;
+    Ok(state.build_fast_state())
+}
+
+/// Aufruf ohne Fenster, siehe `login_file`
+pub const SET_EQ: &str = "--eq-setzen";
+
+/// Wartet nach dem Anmelden auf den Ausgang der AE-5 und setzt den gespeicherten feinen EQ.
+pub fn set_stored_soft_eq() -> Result<(), String> {
+    let eq = SettingsStore::open().get().soft_eq;
+    if !eq.on {
+        return Ok(());
+    }
+    let engine = ApplySoftEq::default();
+    for _ in 0..60 {
+        if engine.apply(&eq, &known_bdf()).map_err(|e| e.to_string())? {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_secs(1));
+    }
+    Err("Der Ausgang der AE-5 ist nach einer Minute nicht da.".into())
+}
+
+#[tauri::command(async)]
+fn set_tone(state: State<'_, Arc<AppState>>, tone: Option<ToneSettings>) -> Result<(), String> {
+    state.tone.set(tone, &known_bdf()).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn get_tech(state: State<'_, Arc<AppState>>) -> Vec<TechGroup> {
+    let card = state.hal.lock().unwrap().card.index;
+    let pw = state.cached_pw.lock().unwrap().1.clone();
+    tech_info(card, &known_bdf(), &pw)
+}
+
+/// Alles aus, was den Ton veraendert, ausser dem EQ. Die Reglerstellungen der Effekte bleiben.
+fn only_eq(state: &AppState) -> anyhow::Result<()> {
+    state.settings.update(|s| s.scout = None);
+    let hal = state.hal.lock().unwrap();
+    for names in [
+        &["FX: Surround Playback Switch", "FX Surround Switch"][..],
+        &["FX: Crystalizer Playback Switch", "FX Crystalizer Switch"],
+        &["FX: X-Bass Playback Switch", "FX Bass Switch"],
+        &["FX: Smart Volume Playback Switch", "FX Smart Volume Switch"],
+        &["FX: Dialog Plus Playback Switch", "FX Dialog Plus Switch"],
+        &["Scout Mode Switch"],
+        &["Headphone Virtualization Switch"],
+        &["Line Out Virtualization Switch"],
+        &["Enable InFX Capture Switch", "Voice Clarity Capture Switch"],
+        &["FX: Noise Reduction Capture Switch", "Noise Reduction Capture Switch"],
+        &["FX: Mic SVM Capture Switch", "Mic Smart Volume Capture Switch"],
+        &["FX: Voice Focus Capture Switch", "Voice Focus Capture Switch"],
+        &["Mic Monitor Playback Switch"],
+    ] {
+        // Nicht jeder Treiber kennt jeden Schalter.
+        let _ = hal.write_bool(names, false);
+    }
+    let _ = hal.write_enum(&["VoiceFX Capture Switch", "Voice Morphing Capture Enum"], 0);
+    // Ohne den Hauptschalter der Effekte rechnet der DSP auch keinen EQ.
+    hal.write_bool(&["Enable OutFX Playback Switch", "SBX Switch"], true)?;
+    hal.write_bool(&["FX: Equalizer Playback Switch", "EQ Switch"], true)
+}
+
+#[tauri::command(async)]
+fn only_eq_now(state: State<'_, Arc<AppState>>) -> Result<Ae5FullState, String> {
+    only_eq(&state).map_err(|e| e.to_string())?;
+    state.use_soft_eq(SoftEq { crossfeed: 0, ..state.settings.get().soft_eq })?;
+    Ok(state.build_fast_state())
 }
 
 #[tauri::command(async)]
@@ -795,11 +918,20 @@ fn apply_profile(
         }
     }
     state.dsp_synced.store(true, Ordering::Relaxed);
+    // Mitgelieferte Profile sind ohne den feinen EQ gedacht. Die Filter selbst bleiben erhalten.
+    let fine = match profile.soft_eq {
+        Some(eq) => Some(eq.tidy()),
+        None if profile.builtin => Some(SoftEq { on: false, ..state.settings.get().soft_eq }),
+        None => None,
+    };
+    if let Some(eq) = fine {
+        state.use_soft_eq(eq)?;
+    }
     Ok(state.build_full_state())
 }
 
 fn spawn_background_services(app: AppHandle, state: Arc<AppState>) {
-    // 1. Pegel und LED-Vorschau, 20-mal pro Sekunde. Jedes Bild kostet Rechenzeit, mehr sieht man kaum
+    // 1. Pegel und LED-Vorschau, 30-mal pro Sekunde. Die Oberflaeche gleitet dazwischen selbst weiter
     {
         let app_t = app.clone();
         let st_t = Arc::clone(&state);
@@ -811,7 +943,7 @@ fn spawn_background_services(app: AppHandle, state: Arc<AppState>) {
                 let tel = st_t.fft.telemetry();
                 let sound = tel.active && tel.peak_l.max(tel.peak_r) > 1e-5;
                 quiet = if sound { 0 } else { quiet + 1 };
-                if quiet % 10 <= 1 {
+                if quiet % 15 <= 1 {
                     let _ = app_t.emit("ae5://telemetry", tel);
                 }
                 if st_t.light_open.load(Ordering::Relaxed) {
@@ -826,7 +958,7 @@ fn spawn_background_services(app: AppHandle, state: Arc<AppState>) {
                         let _ = app_t.emit("ae5://rgb-preview", rgb);
                     }
                 }
-                thread::sleep(Duration::from_millis(50));
+                thread::sleep(Duration::from_millis(33));
             }
         });
     }
@@ -915,6 +1047,7 @@ fn spawn_background_services(app: AppHandle, state: Arc<AppState>) {
                         st_w.fft.resume_dsp();
                     }
                 }
+                st_w.soft_eq.hold(&st_w.settings.get().soft_eq, &known_bdf());
                 let card_idx = st_w.hal.lock().unwrap().card.index;
                 let h = inspect_health(card_idx);
                 if h.status != last_health {
@@ -924,7 +1057,7 @@ fn spawn_background_services(app: AppHandle, state: Arc<AppState>) {
                 let full = st_w.build_fast_state();
                 let seen = serde_json::to_string(&(
                     &full.pipewire, &full.encoder, &full.sbx, &full.eq, &full.output, &full.mic,
-                    &full.jacks, &full.rgb.transport,
+                    &full.jacks, &full.rgb.transport, &full.soft_eq_active,
                 ))
                 .unwrap_or_default();
                 if seen != last_seen {
@@ -963,6 +1096,8 @@ pub fn run() {
         settings,
         recovering: AtomicBool::new(false),
         light_open: AtomicBool::new(false),
+        soft_eq: ApplySoftEq::default(),
+        tone: TonePlayer::default(),
     });
     let at_exit = Arc::clone(&app_state);
 
@@ -978,6 +1113,13 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
             let st = app.state::<Arc<AppState>>().inner().clone();
+            let first = !st.settings.get().only_eq_done;
+            if first && st.hal.lock().unwrap().card.backend != DriverBackend::Offline {
+                match only_eq(&st) {
+                    Ok(()) => st.settings.update(|s| s.only_eq_done = true),
+                    Err(e) => log::warn!("Grundzustand nicht gesetzt: {e}"),
+                }
+            }
             spawn_background_services(handle, st);
             Ok(())
         })
@@ -993,6 +1135,13 @@ pub fn run() {
             set_ae5_default_sink,
             set_audio_clock,
             watch_light,
+            watch_scope,
+            reset_loudness,
+            set_soft_eq,
+            set_soft_eq_login,
+            set_tone,
+            get_tech,
+            only_eq_now,
             set_surround_encoder,
             update_rgb_config,
             recover_hardware,
@@ -1012,6 +1161,7 @@ pub fn run() {
                 // Virtuellen Ausgang abbauen und die alte Ausgabe zurueckholen
                 at_exit.encoder.lock().unwrap().stop();
                 at_exit.rgb.pause();
+                let _ = at_exit.tone.set(None, "");
             }
         });
 }

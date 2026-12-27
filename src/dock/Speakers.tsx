@@ -30,6 +30,8 @@ export function Speakers() {
       .catch((e) => say(String(e)))
       .finally(() => setTesting(null));
   };
+  // Bewegt beide Seiten gemeinsam, der Unterschied zwischen links und rechts bleibt.
+  const front = Math.max(...o.frontVol);
   const strip = { min: 30, max: 99, reset: 90 };
   return (
     <>
@@ -43,7 +45,7 @@ export function Speakers() {
           ))}
         </div>
       </Stack>
-      <Knob label="Vorn" {...strip} value={o.frontVol[0]} text={level(o.frontVol[0])} on={o.frontOn} onChange={(v) => int("front_vol", [v, v])} onToggle={(v) => (v && o.outputSelect === 1 ? void run(api.openHeadphonePath) : bool("front_on", v))} title="Gilt auch für den Kopfhörer, beide hängen am selben Wandler" />
+      <Knob label="Vorn" {...strip} value={front} text={level(front)} on={o.frontOn} onChange={(v) => int("front_vol", o.frontVol.map((side) => Math.max(0, side + v - front)))} onToggle={(v) => (v && o.outputSelect === 1 ? void run(api.openHeadphonePath) : bool("front_on", v))} title="Gilt auch für den Kopfhörer, beide hängen am selben Wandler" />
       <Knob label="Hinten" {...strip} value={o.surroundVol[0]} text={level(o.surroundVol[0])} on={o.surroundOn} off={!hasRear} onChange={(v) => int("surround_vol", [v, v])} onToggle={(v) => bool("surround_ch_on", v)} />
       <Knob label="Mitte" {...strip} value={o.centerVol} text={level(o.centerVol)} on={o.centerOn} off={cfg !== 4} onChange={(v) => int("center_vol", v)} onToggle={(v) => bool("center_on", v)} />
       <Knob label="Bass" {...strip} value={o.lfeVol} text={level(o.lfeVol)} on={o.lfeOn} off={!hasSub} onChange={(v) => int("lfe_vol", v)} onToggle={(v) => bool("lfe_on", v)} />

@@ -1,14 +1,26 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { dotColour, THEMES, ZONES, type Theme } from "../lib/colours";
+import type { Fine } from "../lib/fine";
 import type { Hearing } from "../lib/hearing";
-import { onMeter } from "../lib/meter";
+import { shape, type SoftEq } from "../lib/softeq";
 import { CREATIVE_PRESETS, DRIVER_PRESETS, type EqPreset } from "../lib/presets";
 import { useStudio } from "../lib/studio";
 import { num, signed } from "../lib/text";
 import { EQ_LABELS } from "../types/ae5";
-import { Menu, Seg, Switch } from "./controls";
-import { calm, effectPath, H, points, smooth, spectrumPath, W } from "./curve";
+import { Menu, Pick, Seg, Switch } from "./controls";
+import { calm, effectPath, H, points, smooth, W } from "./curve";
 import { useDrag } from "./drag";
 import { EAR_LOW, EAR_TOP, EarView } from "./EarView";
+import { FineView } from "./FineView";
+import { History } from "./History";
+import { Readout } from "./Readout";
+import { Spectrum } from "./Spectrum";
+
+export type View = "eq" | "fein" | "ohr" | "verlauf";
+const VIEWS: View[] = ["eq", "fein", "ohr", "verlauf"];
+/** Mitten der zehn Regler auf der Achse */
+const CHECK_HZ = Array.from({ length: 60 }, (_, i) => 25 * 800 ** (i / 59));
+const CENTRE = Array.from({ length: 10 }, (_, i) => (i + 0.5) / 10);
 
 export const NAMES = ["31 Hz", "62 Hz", "125 Hz", "250 Hz", "500 Hz", "1 kHz", "2 kHz", "4 kHz", "8 kHz", "16 kHz"];
 
@@ -26,35 +38,40 @@ function Band({ i, db, range, colour, height, onHover }: { i: number; db: number
   );
 }
 
-export function EqGraph({ hearing, ghost }: { hearing: Hearing; ghost: number[] }) {
+/** Wie die Bereiche beim Mischen heissen */
+const Zones = () => (
+  <div className="zones" aria-hidden="true">
+    {ZONES.map(([name, end], i) => (
+      <span key={name} style={{ width: `${(end - (ZONES[i - 1]?.[1] ?? 0)) * 100}%` }}>
+        {name}
+      </span>
+    ))}
+  </div>
+);
+
+interface Props {
+  hearing: Hearing;
+  ghost: number[];
+  view: View;
+  onView: (v: View) => void;
+  fine: Fine;
+  sel: number | null;
+  onSel: (i: number | null) => void;
+}
+
+const boosts = (eq: SoftEq, rate: number) => CHECK_HZ.map((f) => shape(eq, f, rate));
+
+export function EqGraph({ hearing, ghost, view, onView, fine, sel, onSel }: Props) {
   const { s, bool, int, bands, say } = useStudio();
-  const [ear, setEar] = useState(false);
+  const ear = view === "ohr";
+  const inFine = view === "fein";
   const [wide, setWide] = useState(false);
   const [hover, setHover] = useState<number | null>(null);
   const area = useRef<HTMLDivElement>(null);
-  const line = useRef<SVGPathElement>(null);
-  const before = useRef<SVGPathElement>(null);
-  const fill = useRef<SVGPathElement>(null);
   const range = wide ? 24 : 12;
   const eq = s.eq.bandsDb;
   const stock = s.backend === "stock_ca0132";
   const works = s.eq.enabled && (s.sbx.enabled || !stock) && !s.output.directMode;
-
-  const drawn = useRef("");
-  useEffect(
-    () =>
-      onMeter((t) => {
-        // Gefuellt ist, was aus der Karte kommt; die duenne Linie ist, was hineingeht.
-        const out = t.dsp?.spectrum ?? t.spectrum;
-        const d = t.active && out.length ? spectrumPath(out) : `M0 ${H}H${W}`;
-        if (d === drawn.current) return;
-        drawn.current = d;
-        before.current?.setAttribute("d", t.active && t.dsp ? spectrumPath(t.spectrum) : "");
-        line.current?.setAttribute("d", d);
-        fill.current?.setAttribute("d", `${d}L${W} ${H}L0 ${H}Z`);
-      }),
-    [ear]
-  );
 
   const { settings } = hearing;
   const colour = s.output.directMode ? "#6fbfe0" : works ? "#f0a94e" : "#7a7c80";
@@ -71,7 +88,8 @@ export function EqGraph({ hearing, ghost }: { hearing: Hearing; ghost: number[] 
   const worst = over.length ? over.indexOf(Math.max(...over)) : -1;
 
   // Gemessen ist besser als gerechnet: hinter dem DSP sieht man, ob wirklich abgeschnitten wird.
-  const guess = works && top > 0 && hearing.peakDb + (s.output.pcmVolume - 255) * 0.2 + top > 0.5;
+  const soft = s.softEqActive && s.softEq.on ? s.softEq.preamp + Math.max(0, ...boosts(s.softEq, fine.rate)) : 0;
+  const guess = (works || soft > 0) && hearing.peakDb + (s.output.pcmVolume - 255) * 0.2 + (works ? Math.max(0, top) : 0) + soft > 0.5;
   const clip = hearing.measured ? hearing.clipped : guess;
   const lower = () => {
     if (works && top > 0) {
@@ -104,89 +122,115 @@ export function EqGraph({ hearing, ghost }: { hearing: Hearing; ghost: number[] 
     }`;
   } else if (showLimit) info = tooLoud ? `Zu laut, am meisten bei ${NAMES[worst]}` : `Rote Linie: ab hier zu laut (${settings.limitDb} dB(A))`;
 
+  if (view === "fein") {
+    const f = sel === null ? null : fine.eq.filters[sel];
+    info = f
+      ? "Ziehen: Frequenz und Stärke. Mausrad: Breite. Entf löscht."
+      : tooLoud && hearing.applies
+        ? `Zu laut, am meisten bei ${NAMES[worst]}`
+        : "Doppelklick ins Bild setzt einen Filter.";
+  } else if (view === "verlauf") info = "Oben ist jetzt, unten vor zehn Sekunden";
+
   return (
     <main className="graph">
-      {ear ? (
-        <EarView hearing={hearing} onHover={setHover} />
-      ) : (
-      <div className="graph-area" ref={area}>
-        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
-          <defs>
-            <linearGradient id="sf" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0" stopColor="#8d9096" stopOpacity=".3" />
-              <stop offset="1" stopColor="#8d9096" stopOpacity=".04" />
-            </linearGradient>
-          </defs>
-          <path className="grid" d="M50 0V500M150 0V500M250 0V500M350 0V500M450 0V500M550 0V500M650 0V500M750 0V500M850 0V500M950 0V500M0 62H1000M0 125H1000M0 187H1000M0 312H1000M0 375H1000M0 437H1000" />
-          <path className="zero" d="M0 250H1000" />
-          <path ref={fill} fill="url(#sf)" />
-          <path ref={line} className="spectrum" />
-          {settings.showBefore && <path ref={before} className="before" />}
-          <path className="ghost" d={smooth(points(ghost, range))} />
-          {showLimit && tooLoud && <path className="over" d={`${smooth(curve)} ${calm([...limit].reverse(), "L")}Z`} />}
-          {works && <path d={`${smooth(curve)}L${W} 250L0 250Z`} fill="#e89a3c" fillOpacity=".15" />}
-          <path d={smooth(curve)} className="curve" stroke={colour} />
-          {effect && <path className="effect" d={effect} />}
-          {showLimit && <path className="limit" d={calm(limit)} />}
-        </svg>
-        <div className="bands">
-          {eq.map((db, i) => (
-            <Band key={i} i={i} db={db} range={range} colour={colour} height={() => area.current?.clientHeight ?? 400} onHover={setHover} />
-          ))}
+      {ear && <EarView hearing={hearing} onHover={setHover} />}
+      {view === "verlauf" && (
+        <div className="graph-area">
+          <History theme={settings.theme} />
+          <Readout />
         </div>
-      </div>
+      )}
+      {(view === "eq" || inFine) && (
+        <div className="graph-area" ref={area}>
+          <Spectrum theme={settings.theme} before={settings.showBefore} peaks={settings.showPeaks} />
+          <Zones />
+          {inFine ? (
+            <FineView hearing={hearing} fine={fine} sel={sel} onSel={onSel} range={range} />
+          ) : (
+            <>
+              <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
+                <path className="grid" d="M50 0V500M150 0V500M250 0V500M350 0V500M450 0V500M550 0V500M650 0V500M750 0V500M850 0V500M950 0V500M0 62H1000M0 125H1000M0 187H1000M0 312H1000M0 375H1000M0 437H1000" />
+                <path className="zero" d="M0 250H1000" />
+                <path className="ghost" d={smooth(points(ghost, range))} />
+                {showLimit && tooLoud && <path className="over" d={`${smooth(curve)} ${calm([...limit].reverse(), "L")}Z`} />}
+                <path d={smooth(curve)} className="curve" stroke={colour} />
+                {effect && <path className="effect" d={effect} />}
+                {showLimit && <path className="limit" d={calm(limit)} />}
+              </svg>
+              <div className="bands">
+                {eq.map((db, i) => (
+                  <Band key={i} i={i} db={db} range={range} colour={works ? dotColour(settings.theme, CENTRE[i]) : colour} height={() => area.current?.clientHeight ?? 400} onHover={setHover} />
+                ))}
+              </div>
+            </>
+          )}
+          <Readout />
+        </div>
       )}
 
       <div className="graph-top">
         <div className="graph-tools">
-          <Seg label="Ansicht" hideLabel options={["EQ", "Am Ohr"]} value={ear ? 1 : 0} onPick={(i) => (setHover(null), setEar(i === 1))} title="EQ einstellen oder sehen, wie laut es in jedem Bereich am Ohr ankommt" />
+          <Seg label="Ansicht" hideLabel options={["EQ", "Feiner EQ", "Am Ohr", "Verlauf"]} value={VIEWS.indexOf(view)} onPick={(i) => (setHover(null), onView(VIEWS[i]))} />
+          {inFine && (
+            <button className="switch" aria-pressed={fine.eq.on} onClick={() => fine.change({ on: !fine.eq.on })}>
+              <i className="pill" />
+              <span>Feiner EQ an</span>
+            </button>
+          )}
+          {view === "eq" && (
+            <button className="switch" aria-pressed={works} onClick={() => (works ? bool("eq_enabled", false) : (bool("eq_enabled", true), stock && bool("sbx_enabled", true)))} disabled={s.output.directMode}>
+              <i className="pill" />
+              <span>EQ an</span>
+            </button>
+          )}
+          {(view === "eq" || inFine) && (
+            <button className="btn" onClick={() => setWide(!wide)} title="Bereich der Skala">
+              ±{range} dB
+            </button>
+          )}
+          {view === "eq" && (
+            <Menu label="Voreinstellungen" wide>
+              {(close) => (
+                <div className="menu-cols">
+                  {[
+                    { head: "Sound Blaster Command", list: CREATIVE_PRESETS },
+                    { head: "Linux-Treiber", list: DRIVER_PRESETS },
+                  ].map((g) => (
+                    <div key={g.head}>
+                      <h3>{g.head}</h3>
+                      {g.list.map((p) => (
+                        <button key={p.name} className="item" onClick={() => setPreset(p, close)}>
+                          {p.name}
+                        </button>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Menu>
+          )}
           {!ear && (
-            <>
-              <button className="switch" aria-pressed={works} onClick={() => (works ? bool("eq_enabled", false) : (bool("eq_enabled", true), stock && bool("sbx_enabled", true)))} disabled={s.output.directMode}>
-                <i className="pill" />
-                <span>EQ an</span>
-              </button>
-              <button className="btn" onClick={() => setWide(!wide)} title="Bereich der Skala">
-                ±{range} dB
-              </button>
-              <Menu label="Voreinstellungen" wide>
-                {(close) => (
-                  <div className="menu-cols">
-                    {[
-                      { head: "Sound Blaster Command", list: CREATIVE_PRESETS },
-                      { head: "Linux-Treiber", list: DRIVER_PRESETS },
-                    ].map((g) => (
-                      <div key={g.head}>
-                        <h3>{g.head}</h3>
-                        {g.list.map((p) => (
-                          <button key={p.name} className="item" onClick={() => setPreset(p, close)}>
-                            {p.name}
-                          </button>
-                        ))}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </Menu>
-              <Menu label="Linien">
-                {() => (
-                  <div className="lines">
-                    <p>
-                      <i className="swatch" data-line="curve" /> EQ, eingestellt
-                    </p>
-                    <p>
-                      <i className="swatch" data-line="ghost" /> die andere Kurve
-                    </p>
-                    <Switch label="Gemessene Wirkung der Karte" swatch="effect" on={settings.showEffect} onFlip={(showEffect) => hearing.set({ showEffect })} />
-                    <Switch label="Ab hier zu laut" swatch="limit" on={settings.showLine} onFlip={(showLine) => hearing.set({ showLine })} />
-                    <Switch label="Ton vor der Karte" swatch="before" on={settings.showBefore} onFlip={(showBefore) => hearing.set({ showBefore })} />
-                    <p>
-                      <i className="swatch" data-line="spectrum" /> {hearing.measured ? "Ton nach EQ und Effekten" : "Ton vor der Karte"}
-                    </p>
-                  </div>
-                )}
-              </Menu>
-            </>
+            <Menu label="Anzeige">
+              {() => (
+                <div className="lines">
+                  <Pick label="Farben" width={150} options={THEMES} value={settings.theme} onPick={(theme) => hearing.set({ theme: theme as Theme })} />
+                  {view !== "verlauf" && (
+                    <>
+                      <Switch label="Höchste Werte halten" swatch="peaks" on={settings.showPeaks} onFlip={(showPeaks) => hearing.set({ showPeaks })} />
+                      <Switch label="Ton vor der Karte" swatch="before" on={settings.showBefore} onFlip={(showBefore) => hearing.set({ showBefore })} />
+                      <Switch label="Gemessene Wirkung" swatch="effect" on={settings.showEffect} onFlip={(showEffect) => hearing.set({ showEffect })} />
+                      {!inFine && <Switch label="Ab hier zu laut" swatch="limit" on={settings.showLine} onFlip={(showLine) => hearing.set({ showLine })} />}
+                      <p>
+                        <i className="swatch" data-line={inFine ? "fine" : "curve"} /> {inFine ? "alle Filter zusammen" : "EQ, eingestellt"}
+                      </p>
+                      <p>
+                        <i className="swatch" data-line="ghost" /> {inFine ? "der EQ in der Karte" : "die andere Kurve"}
+                      </p>
+                    </>
+                  )}
+                </div>
+              )}
+            </Menu>
           )}
           {clip && (
             <button className="btn btn-warn" onClick={lower}>
@@ -203,7 +247,13 @@ export function EqGraph({ hearing, ghost }: { hearing: Hearing; ghost: number[] 
         ))}
       </div>
       <div className="graph-db" aria-hidden="true">
-        {ear ? (
+        {view === "verlauf" ? (
+          <>
+            <span style={{ top: 10 }}>jetzt</span>
+            <span style={{ top: "calc(50% - 8px)" }}>5 s</span>
+            <span style={{ bottom: 2 }}>10 s</span>
+          </>
+        ) : ear ? (
           [100, 80, 60, 40, 20].map((d) => (
             <span key={d} style={{ top: `calc(${((EAR_TOP - d) / (EAR_TOP - EAR_LOW)) * 100}% - 8px)` }}>
               {d}

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api } from "../lib/api";
 import { useStudio } from "../lib/studio";
+import { sameEq } from "../lib/softeq";
 import type { Ae5FullState, UserProfile } from "../types/ae5";
 import { Button, Menu, Seg } from "./controls";
 
@@ -8,6 +9,7 @@ function matches(p: UserProfile, s: Ae5FullState): boolean {
   const { sbx, eq } = s;
   if (p.sbxEnabled !== sbx.enabled || p.eqEnabled !== eq.enabled) return false;
   if (p.eqEnabled && p.eqBandsDb.some((b, i) => Math.round(b) !== Math.round(eq.bandsDb[i]))) return false;
+  if (p.softEq ? !sameEq(p.softEq, s.softEq) : p.builtin && s.softEq.on) return false;
   if (!p.sbxEnabled) return true;
   const fx: [boolean, number, boolean, number][] = [
     [p.surroundOn, p.surround, sbx.surroundOn, sbx.surround],
@@ -43,6 +45,7 @@ export function profileFrom(s: Ae5FullState, name: string): UserProfile {
     eqBandsDb: eq.bandsDb,
     dacFilter: output.dacFilter,
     directMode: s.capabilities.directMode ? output.directMode : null,
+    softEq: s.softEq,
   };
 }
 

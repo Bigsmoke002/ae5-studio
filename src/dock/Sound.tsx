@@ -1,16 +1,20 @@
+import { api } from "../lib/api";
 import { useStudio } from "../lib/studio";
 import { de, hz } from "../lib/text";
-import { Knob, Seg, Stack, Switch } from "../ui/controls";
+import { Button, Knob, Seg, Stack, Switch } from "../ui/controls";
 
 export function Sound() {
-  const { s, bool, int, pick } = useStudio();
+  const { s, bool, int, pick, run, say } = useStudio();
   const { sbx, capabilities: can, output } = s;
   const off = !sbx.enabled;
   const speakersWithSub = output.outputSelect === 0 && [1, 3, 4].includes(output.surroundConfig);
   return (
     <>
       <Stack>
-        <Switch label="Klangeffekte" on={sbx.enabled} onFlip={(v) => bool("sbx_enabled", v)} title="Hauptschalter für alle Effekte und den EQ" />
+        <Button onClick={() => void run(api.onlyEq).then((ok) => ok && say("Alle Effekte sind aus, nur der EQ arbeitet noch."))} title="Schaltet alle Klangeffekte, Crossfeed und die Mikrofon-Effekte aus. Der EQ bleibt.">
+          Nur EQ
+        </Button>
+        <Switch label="Klang-DSP" on={sbx.enabled} onFlip={(v) => bool("sbx_enabled", v)} title="Hauptschalter der Karte. Ohne ihn rechnet auch der EQ nicht." />
         <Switch label="Scout Mode" on={sbx.scoutMode} onFlip={(v) => bool("scout_mode", v)} title="Schritte und leise Geräusche hervorheben. Ausschalten bringt deine Kurve zurück." />
         <Switch
           label="Virtuelles 7.1"

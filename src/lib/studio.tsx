@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { Ae5FullState, RgbZoneConfig, UserProfile } from "../types/ae5";
 import { api } from "./api";
 import { withBands, withControl, type ControlKey } from "./controls";
+import type { SoftEq } from "./softeq";
 
 type Call = () => Promise<Ae5FullState>;
 
@@ -19,6 +20,7 @@ export interface Studio {
   distance: (speaker: number, cm: number) => void;
   band: (i: number, db: number) => void;
   bands: (db: number[]) => void;
+  softEq: (eq: SoftEq) => void;
   rgb: (master: boolean, internal: RgbZoneConfig, external: RgbZoneConfig) => void;
   /** Alles, was nicht beim Ziehen passiert: laeuft einzeln und meldet Fehler. */
   run: (call: Call) => Promise<boolean>;
@@ -144,6 +146,7 @@ export function StudioProvider({ children, loading }: { children: ReactNode; loa
         for (let i = 0; i < 10; i++) queue.current.delete(`band${i}`);
         send("bands", () => api.setAllEqBands(db), (o) => withBands(o, db));
       },
+      softEq: (eq: SoftEq) => send("softeq", () => api.setSoftEq(eq), (o) => ({ ...o, softEq: eq, softEqActive: eq.on })),
       rgb: (masterEnabled: boolean, internal: RgbZoneConfig, external: RgbZoneConfig) =>
         send(
           "rgb",
