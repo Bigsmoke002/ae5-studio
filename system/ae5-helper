@@ -5,11 +5,14 @@
   keep-awake BDF   Karte und Brücken davor wach halten (ruft die udev-Regel auf)
   harden-pcie BDF  Stromsparen auf dem Weg zur Karte abschalten, bis zum nächsten Neustart
   rgb-stream       Farben der fünf LEDs auf der Karte, je Zeile 30 Hex-Zeichen (RRGGBB × 5)
+  mic-monitor      Mikrofon im DSP auf den Ausgang mischen, bis sich die Eingabe schließt
 """
+import ctypes
 import fcntl
 import mmap
 import os
 import re
+import signal
 import struct
 import sys
 import time
@@ -131,9 +134,104 @@ def rgb_stream(lock):
             fcntl.flock(lock, fcntl.LOCK_UN)
 
 
+# Befehle an den DSP, wie sie der Kernel-Treiber in dspio_scp() schickt. Knoten 0x16 des Codecs nimmt
+# 32-Bit-Worte in zwei Hälften an: erst der Kopf, dann der Wert als Fließkommazahl.
+VERB_IOCTL = 0xC0084811  # HDA_IOCTL_VERB_WRITE
+ELEM_LIST = 0xC0505510  # SNDRV_CTL_IOCTL_ELEM_LIST
+ELEM_LOCK = 0x40405514  # SNDRV_CTL_IOCTL_ELEM_LOCK
+DSP_NODE, SOURCE = 0x16, 0x20
+WRITE_LOW, WRITE_HIGH, STATUS = 0x000, 0x100, 0xF01
+OK, BUSY, QUEUE_FULL, NO_ANSWER_WAITING = 0, 1, 2, 3
+MONITOR = (0x80, 0x0D)
+# Nach dem Abschalten steht der Weg des Mikrofons zur Aufnahme auf 0. Ohne diesen Befehl sind
+# spätere Aufnahmen rund 20 dB zu leise (herausgefunden von SbAe9-Drv).
+MIC_ROUTE = (0x37, 0x23)
+
+
+def verb(fd, code, value=0):
+    """Ein HDA-Befehl an den DSP-Knoten. code: 12 Bit, value: 8 Bit oder 16 Bit bei 4-Bit-Befehlen"""
+    buf = bytearray(struct.pack("=II", DSP_NODE << 24 | (code << 8) + value, 0))
+    fcntl.ioctl(fd, VERB_IOCTL, buf)
+    return struct.unpack("=II", buf)[1]
+
+
+def until(call, good):
+    end = time.monotonic() + 1
+    while not good(call()):
+        if time.monotonic() > end:
+            sys.exit("Der DSP der Karte antwortet nicht.")
+        time.sleep(0.001)
+
+
+def lock_controls(ctl):
+    """Hält alle Regler fest, bis `ctl` zugeht. Der Treiber spricht nur mit dem DSP, wenn jemand einen
+    Regler schreibt. So kann er nicht mitten in unseren Befehl geraten."""
+    ids = bytearray(64 * 256)
+    # offset, space, used, count, Zeiger auf ids
+    addr = ctypes.addressof(ctypes.c_char.from_buffer(ids))
+    req = bytearray(struct.pack("=IIIIQ", 0, 256, 0, 0, addr).ljust(80, b"\0"))
+    fcntl.ioctl(ctl, ELEM_LIST, req)
+    for i in range(struct.unpack_from("=I", req, 8)[0]):
+        try:
+            fcntl.ioctl(ctl, ELEM_LOCK, bytes(ids[64 * i : 64 * i + 64]))
+        except OSError:
+            pass  # hält schon ein anderes Programm fest
+
+
+def dsp_set(bdf, target, value):
+    """Einen Wert im DSP setzen. Die Geräte bleiben nur kurz offen, sonst hängt ein Kartenneustart."""
+    module, request = target
+    head = 1 << 27 | request << 17 | SOURCE << 8 | module
+    words = (head, struct.unpack("=I", struct.pack("=f", value))[0])
+    card = next((n[4:] for n in os.listdir(f"{PCI}/{bdf}/sound") if re.fullmatch(r"card\d+", n)), None)
+    if card is None or read(f"/sys/class/sound/hwC{card}D1/vendor_id") != "0x11020011":
+        sys.exit("Der Kernel-Treiber der Karte läuft nicht.")
+    hw = os.open(f"/dev/snd/hwC{card}D1", os.O_RDWR | os.O_CLOEXEC)
+    ctl = os.open(f"/dev/snd/controlC{card}", os.O_RDWR | os.O_CLOEXEC)
+    try:
+        lock_controls(ctl)
+        for word in words:
+            until(lambda: verb(hw, STATUS), lambda r: r in (OK, NO_ANSWER_WAITING))
+            until(lambda: verb(hw, WRITE_LOW, word & 0xFFFF), lambda r: r != BUSY)
+            until(lambda: verb(hw, WRITE_HIGH, word >> 16), lambda r: r != BUSY)
+            if verb(hw, STATUS) == QUEUE_FULL:
+                sys.exit("Der DSP der Karte nimmt gerade nichts an.")
+    finally:
+        os.close(ctl)
+        os.close(hw)
+
+
+def mic_monitor(lock):
+    bdf = find()
+
+    def send(target, value):
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            if memory_on(bdf):
+                dsp_set(bdf, target, value)
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+    if not memory_on(bdf):
+        sys.exit("Die Karte hängt, Mithören geht nicht.")
+    for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(s, lambda *_: sys.exit(0))
+    try:
+        send(MONITOR, 1.0)
+        print("an", flush=True)
+        while os.read(0, 4096):
+            pass
+    finally:
+        for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(s, signal.SIG_IGN)
+        send(MONITOR, 0.0)
+        time.sleep(0.05)
+        send(MIC_ROUTE, 1.0)
+
+
 def main():
     args = sys.argv[1:]
-    if args not in (["rgb-stream"], ["recover"]) and not (
+    if args not in (["rgb-stream"], ["mic-monitor"], ["recover"]) and not (
         len(args) == 2 and args[0] in ("recover", "harden-pcie", "keep-awake")
     ):
         sys.exit(__doc__)
@@ -145,6 +243,9 @@ def main():
     with open(LOCK, "w") as lock:
         if args[0] == "rgb-stream":
             rgb_stream(lock)
+            return
+        if args[0] == "mic-monitor":
+            mic_monitor(lock)
             return
         fcntl.flock(lock, fcntl.LOCK_EX)
         bdf = checked(args[1]) if len(args) == 2 else None

@@ -8,6 +8,7 @@ pub mod settings;
 
 use alsa::PollDescriptors;
 use audio::fft_meter::{FftMeterHandle, SCOPE_OPEN};
+use audio::monitor::{self, MicMonitor};
 use audio::pipewire;
 use audio::soft_eq::{ApplySoftEq, SoftEq};
 use audio::tone::{TonePlayer, ToneSettings};
@@ -44,6 +45,7 @@ pub struct AppState {
     pub light_open: AtomicBool,
     pub soft_eq: ApplySoftEq,
     pub tone: TonePlayer,
+    pub monitor: MicMonitor,
 }
 
 impl AppState {
@@ -76,7 +78,7 @@ impl AppState {
 
         let helper_ok = is_helper_installed();
         let synced = self.dsp_synced.load(Ordering::Relaxed);
-        let (mut caps, jacks, mut sbx, eq, output, mic) =
+        let (mut caps, jacks, mut sbx, eq, output, mut mic) =
             hal.read_hardware_state(synced, helper_ok, ac3_ok, dts_ok);
         drop(hal);
         let stored = self.settings.get();
@@ -84,6 +86,9 @@ impl AppState {
             // Der Kernel-Treiber kennt keinen Scout Mode, die App baut ihn nach.
             caps.scout_mode = true;
             sbx.scout_mode = stored.scout.is_some();
+            // Mithoeren kann der DSP, der Kernel-Treiber bietet es nur nicht an.
+            caps.mic_monitor = helper_ok && monitor::helper_knows();
+            mic.mic_monitor = self.monitor.is_on();
         }
 
         let health_state = {
@@ -95,7 +100,7 @@ impl AppState {
             ch.1.clone()
         };
 
-        let pw_state = {
+        let mut pw_state = {
             let mut cp = self.cached_pw.lock().unwrap();
             if force_refresh || cp.0.elapsed() > Duration::from_secs(3) {
                 cp.1 = pipewire::query_pipewire_state(&health_state.pci_bdf);
@@ -103,6 +108,7 @@ impl AppState {
             }
             cp.1.clone()
         };
+        pw_state.card_rate = pipewire::card_rate(card.index);
 
         let rgb_state = self.rgb.get_state();
 
@@ -145,6 +151,19 @@ impl AppState {
             if !now.is_empty() && now != self.settings.get().last_good {
                 self.settings.update(|s| s.last_good = now);
             }
+        }
+    }
+
+    /// Mithoeren beenden, wenn es nicht mehr laeuft oder der Ton jetzt aus den Lautsprechern kommt
+    fn hold_monitor(&self) {
+        if !self.monitor.is_on() {
+            return;
+        }
+        let out = self.hal.lock().unwrap().read_hardware_state(true, false, false, false).4;
+        if out.output_select == HEADPHONES {
+            self.monitor.check();
+        } else {
+            self.monitor.stop();
         }
     }
 
@@ -232,6 +251,25 @@ fn get_full_state(state: State<'_, Arc<AppState>>) -> Ae5FullState {
     state.build_full_state()
 }
 
+/// Mithoeren nur auf dem Kopfhoerer: aus Lautsprechern kaeme der Ton zurueck ins Mikrofon und pfeift.
+fn switch_monitor(state: &AppState, on: bool) -> Result<(), String> {
+    if !on {
+        state.monitor.stop();
+        return Ok(());
+    }
+    if state.recovering.load(Ordering::Relaxed) {
+        return Err("Die Karte startet gerade neu.".into());
+    }
+    let (card, headphones) = {
+        let hal = state.hal.lock().unwrap();
+        (hal.card.index, hal.read_hardware_state(true, false, false, false).4.output_select == HEADPHONES)
+    };
+    if !headphones {
+        return Err("Mithören geht nur mit Kopfhörern, aus Lautsprechern pfeift es.".into());
+    }
+    state.monitor.start(card, &known_bdf()).map_err(|e| e.to_string())
+}
+
 #[tauri::command(async)]
 fn set_control_bool(
     state: State<'_, Arc<AppState>>,
@@ -251,6 +289,10 @@ fn set_control_bool(
     if key == "keep_front_open" {
         state.settings.update(|s| s.keep_front_open = value);
         state.hold_front_open();
+        return Ok(state.build_fast_state());
+    }
+    if key == "mic_monitor" && stock {
+        switch_monitor(&state, value)?;
         return Ok(state.build_fast_state());
     }
     let hal = state.hal.lock().unwrap();
@@ -378,6 +420,9 @@ fn set_control_enum(
     key: String,
     index: u32,
 ) -> Result<Ae5FullState, String> {
+    if key == "output_select" && index as usize != HEADPHONES {
+        state.monitor.stop();
+    }
     let hal = state.hal.lock().unwrap();
     let res = match key.as_str() {
         "output_select" => hal.write_enum(&["Output Select", "Head Unit Output"], index),
@@ -544,6 +589,7 @@ fn get_tech(state: State<'_, Arc<AppState>>) -> Vec<TechGroup> {
 /// Alles aus, was den Ton veraendert, ausser dem EQ. Die Reglerstellungen der Effekte bleiben.
 fn only_eq(state: &AppState) -> anyhow::Result<()> {
     state.settings.update(|s| s.scout = None);
+    state.monitor.stop();
     let hal = state.hal.lock().unwrap();
     for names in [
         &["FX: Surround Playback Switch", "FX Surround Switch"][..],
@@ -583,7 +629,8 @@ fn set_audio_clock(
     quantum: Option<u32>,
 ) -> Result<Ae5FullState, String> {
     if let Some(r) = sample_rate {
-        pipewire::set_sample_rate(r).map_err(|e| e.to_string())?;
+        let direct = state.hal.lock().unwrap().card.backend == DriverBackend::SbAe9Drv;
+        pipewire::set_sample_rate(r, direct).map_err(|e| e.to_string())?;
     }
     if let Some(q) = quantum {
         pipewire::set_quantum(q).map_err(|e| e.to_string())?;
@@ -670,6 +717,7 @@ fn recover_inner(app: &AppHandle, state: &AppState) -> anyhow::Result<()> {
         saved = state.hal.lock().unwrap().snapshot().unwrap_or_default();
     }
     state.encoder.lock().unwrap().stop();
+    state.monitor.stop();
     state.rgb.pause();
     state.fft.pause_dsp();
     recover_pcie_card(step)?;
@@ -750,7 +798,7 @@ fn export_diagnostics(state: State<'_, Arc<AppState>>) -> String {
         .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
         .unwrap_or_default();
     format!(
-        "AE5 Studio, Bericht\nTreiber: {:?}, Karte: {} (hw:{})\nZustand: {}, Befehlsregister {} (Speicher {}, Busmaster {}), Codec {}\nPipeWire: {}, Profil {}, {} Hz, Puffer {}\n\nlspci\n{}\nRegler\n{}",
+        "AE5 Studio, Bericht\nTreiber: {:?}, Karte: {} (hw:{})\nZustand: {}, Befehlsregister {} (Speicher {}, Busmaster {}), Codec {}\nPipeWire: {}, Profil {}, {} Hz, Puffer {}, Karte {} Hz\n\nlspci\n{}\nRegler\n{}",
         full.backend,
         full.card_name,
         full.card_index,
@@ -763,6 +811,7 @@ fn export_diagnostics(state: State<'_, Arc<AppState>>) -> String {
         full.pipewire.active_profile,
         full.pipewire.sample_rate,
         full.pipewire.quantum,
+        full.pipewire.card_rate,
         lspci,
         controls
     )
@@ -1018,6 +1067,7 @@ fn spawn_background_services(app: AppHandle, state: Arc<AppState>) {
                         thread::sleep(Duration::from_millis(40));
                         drain_events(&ctl);
                         st_a.hold_front_open();
+                        st_a.hold_monitor();
                         let _ = app_a.emit("ae5://state-changed", st_a.build_fast_state());
                         dirty = true;
                     }
@@ -1047,6 +1097,7 @@ fn spawn_background_services(app: AppHandle, state: Arc<AppState>) {
                         st_w.fft.resume_dsp();
                     }
                 }
+                st_w.hold_monitor();
                 st_w.soft_eq.hold(&st_w.settings.get().soft_eq, &known_bdf());
                 let card_idx = st_w.hal.lock().unwrap().card.index;
                 let h = inspect_health(card_idx);
@@ -1098,6 +1149,7 @@ pub fn run() {
         light_open: AtomicBool::new(false),
         soft_eq: ApplySoftEq::default(),
         tone: TonePlayer::default(),
+        monitor: MicMonitor::default(),
     });
     let at_exit = Arc::clone(&app_state);
 
@@ -1162,6 +1214,7 @@ pub fn run() {
                 at_exit.encoder.lock().unwrap().stop();
                 at_exit.rgb.pause();
                 let _ = at_exit.tone.set(None, "");
+                at_exit.monitor.stop();
             }
         });
 }

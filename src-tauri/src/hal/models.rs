@@ -153,6 +153,10 @@ pub struct PipeWireState {
     /// Kanaele des AE-5-Ausgangs, z. B. ["front-left", "front-right"]
     pub sink_channels: Vec<String>,
     pub active_port: String,
+    /// Womit die Karte gerade wirklich abspielt, 0 = Ausgang zu
+    pub card_rate: u32,
+    /// Von einer WirePlumber-Regel festgelegte Rate, 0 = keine. Dann bleibt die Karte immer dabei
+    pub fixed_rate: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

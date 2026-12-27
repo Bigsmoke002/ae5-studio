@@ -1,14 +1,20 @@
 import { useStudio } from "../lib/studio";
 import { de, num } from "../lib/text";
 import { Knob, Pick, Seg, Stack, Switch } from "../ui/controls";
-import { NeedsDriver } from "./NeedsDriver";
 
 export function Mic() {
   const { s, bool, int, pick } = useStudio();
-  const { mic: m, capabilities: can } = s;
+  const { mic: m, output, health } = s;
   const level = (v: number) => `${num(v - 90)} dB`;
   const off = !m.infxEnabled;
   const line = m.inputSource === 1;
+  const monitor = s.capabilities.micMonitor;
+  const speakers = output.outputSelect !== 1;
+  const why = !monitor
+    ? health.helperInstalled ? "Dafür ist der installierte Helfer zu alt, bitte das neue Paket einspielen." : "Dafür braucht es den Helfer aus dem Paket."
+    : speakers
+      ? "Nur mit Kopfhörern. Aus Lautsprechern käme der Ton zurück ins Mikrofon und pfeift."
+      : "Mischt das Mikrofon der AE-5 in der Karte auf den Kopfhörer, ohne den Umweg über den Rechner. Noch nicht mit einem Mikrofon an der Karte getestet.";
   return (
     <>
       <Knob label="Mikrofon" min={50} max={99} value={m.captureVolume} text={level(m.captureVolume)} on={!m.captureMuted} reset={90} onChange={(v) => int("capture_vol", v)} onToggle={(v) => bool("capture_mute", !v)} />
@@ -29,10 +35,10 @@ export function Mic() {
         onFlip={(v) => bool("dsp_meter", v)}
         title="Damit sieht die App, was EQ und Effekte wirklich tun. Zum Aufnehmen mit OBS oder arecord ausschalten, es kann immer nur ein Programm zugreifen."
       />
-      <NeedsDriver show={!can.micMonitor}>
-        <Switch label="Mich selbst hören" on={m.micMonitor} disabled={!can.micMonitor} onFlip={(v) => bool("mic_monitor", v)} />
-        {can.micMonitor && <Knob label="Rauschfilter" unit="%" min={0} max={100} value={m.noiseReductionLevel} onChange={(v) => int("noise_reduction_level", v)} />}
-      </NeedsDriver>
+      <Stack>
+        <Switch label="Mich selbst hören" on={m.micMonitor} disabled={!m.micMonitor && (!monitor || speakers)} onFlip={(v) => bool("mic_monitor", v)} title={why} />
+        {s.backend === "sb_ae9_drv" && <Knob label="Rauschfilter" unit="%" min={0} max={100} value={m.noiseReductionLevel} onChange={(v) => int("noise_reduction_level", v)} />}
+      </Stack>
     </>
   );
 }

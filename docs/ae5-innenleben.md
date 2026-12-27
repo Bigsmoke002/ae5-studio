@@ -1,6 +1,6 @@
 # Sound BlasterX AE-5 Plus von innen
 
-Stand 26.12.2026, für diese Karte: PCI `0000:09:00.0`, `1102:0012`, Subsystem `1102:0191`, Kernel 6.18.68-1-cachyos-lts, Treiber `snd_hda_codec_ca0132`.
+Stand 27.12.2026, für diese Karte: PCI `0000:09:00.0`, `1102:0012`, Subsystem `1102:0191`, Kernel 6.18.68-1-cachyos-lts, Treiber `snd_hda_codec_ca0132`.
 
 Woher eine Angabe stammt, steht jeweils dabei:
 
@@ -92,9 +92,9 @@ Der DSP hört auf Nachrichten aus Kopf und Daten über Knoten `0x16`. Kopf (32 B
 
 | Modul | Bedeutung |
 |---|---|
-| `0x80` | Hauptsteuerung. `0x00` Mikrofonquelle, `0x04` Lautsprecheranordnung (2.0 = 1, 2.1 = 2, 4.0 = 5, 4.1 = 6, 5.1 = 8), `0x05` Sprachverarbeitung, `0x0d` Mikrofon mithören |
+| `0x80` | Hauptsteuerung. `0x00` Mikrofonquelle, `0x04` Lautsprecheranordnung (2.0 = 1, 2.1 = 2, 4.0 = 5, 4.1 = 6, 5.1 = 8), `0x05` Sprachverarbeitung, `0x0d` Mikrofon mithören, siehe Abschnitt 11 |
 | `0x32` | Ausgangslautstärke, `0x03` links, `0x04` rechts, danach `0x02` |
-| `0x37` | Eingangslautstärke, `0x02` links, `0x03` rechts, danach `0x01`. `0x08`, `0x10` interne Schleife |
+| `0x37` | Eingangslautstärke, `0x02` links, `0x03` rechts, danach `0x01`. `0x08`, `0x10` interne Schleife, `0x23` Weg zur Aufnahme |
 | `0x31` | Quelle für What U Hear |
 | `0x8f` | Dämpfung bei umgangenem Lautsprecher-EQ |
 
@@ -160,7 +160,7 @@ GPIO 0 und 1 geben den Ton frei, 2 und 3 gehören den LEDs.
 
 **Streifen:** 24 Bit je LED werden auf vier 32-Bit-Tonworte gestreckt und als 44,1-kHz-Stream über einen freien HDA-Kanal gesendet. Danach müssen 19 Register genau so zurückgeschrieben werden, wie sie waren, sonst schweigen die Analogausgänge. Das kann nur ein Treiber sauber. [L]
 
-Der hier laufende Kernel kennt beide Regler noch nicht. Die LEDs auf der Karte gehen über den Helfer `ae5-helper`, der Streifen erst mit einem Kernel, der `AE-5 LED Strip` mitbringt. [K]
+Der hier laufende Kernel 6.18 LTS kennt beide Regler noch nicht. Die LEDs auf der Karte gehen über den Helfer `ae5-helper`, der Streifen erst mit einem Kernel, der `AE-5 LED Strip` mitbringt. In `linux-cachyos` 7.4.0 ist der Regler enthalten, ausprobiert ist er noch nicht. [K]
 
 ## 8. Start und Direct Mode
 
@@ -175,6 +175,10 @@ Direct Mode umgeht den DSP:
 | 44,1 und 88,2 kHz | S/PDIF-Sender der Karte, DAC-Eingang `0x81` |
 
 Beim Kernel-Treiber gibt es keinen Direct Mode. Dafür braucht es SbAe9-Drv. [S]
+
+Ohne Direct Mode nimmt Knoten `0x02` nur 16, 44,1, 48, 88,2 und 96 kHz an. Steht PipeWire höher, muss es für die Karte umrechnen. [K]
+
+Setzt eine WirePlumber-Regel `audio.rate` für den Ausgang, bleibt die Karte immer bei diesem Wert, auch wenn PipeWire auf etwas anderes gestellt ist. AE5 Studio liest das aus und bietet dann nur diese Rate an. Oben rechts steht die Rate, die ALSA an der Karte wirklich eingestellt hat. [K]
 
 ## 9. Fehler, die hier gefunden wurden
 
@@ -207,7 +211,19 @@ Der SbAe9-Autor beschreibt außerdem: Nach einem Warmstart von Linux mit Kernel-
 | Dolby Digital Live, DTS Connect | FFmpeg, über den optischen Ausgang |
 | LEDs auf der Karte | über den Helfer |
 | EQ-Vorverstärkung | „Reserve schaffen“ schiebt die ganze Kurve nach unten |
-| Direct Mode bis 384 kHz, Mikrofon mithören, optischer Spiegel, Kopfhörer-Profile, Lautsprecher-Abstände | nur mit SbAe9-Drv. Die Schalter sind da und erklären das |
+| Mikrofon mithören | über den Helfer, siehe unten |
+| Direct Mode bis 384 kHz, optischer Spiegel, Kopfhörer-Profile, Lautsprecher-Abstände | nur mit SbAe9-Drv. Die Schalter sind da und erklären das |
+
+### Mikrofon mithören
+
+Der DSP mischt das Mikrofon selbst auf den Ausgang, der Ton läuft also nicht durch den Rechner. Der Kernel-Treiber hat dafür keinen Regler. Der Helfer schickt den Befehl `0x80/0x0d` mit 1,0 oder 0,0 auf demselben Weg wie der Treiber: je 32-Bit-Wort zwei Verben an Knoten `0x16`, davor und danach auf „bereit“ warten. [L, S]
+
+Mit einem Mikrofon an der Karte ist das noch nicht ausprobiert. Geprüft ist bisher nur, dass der Helfer genau die Befehlsfolge des Treibers schickt.
+
+- Es geht nur, solange der Mikrofoneingang aufnimmt. AE5 Studio hält ihn dafür offen und verwirft den Ton. [S]
+- Nach dem Ausschalten muss `0x37/0x23` nach 50 ms wieder auf 1,0, sonst sind spätere Aufnahmen rund 20 dB zu leise. [S]
+- Kernel-Treiber und Helfer dürfen sich nicht ins Wort fallen. Der Helfer sperrt darum für die paar Millisekunden alle Regler der Karte über ALSA und gibt sie sofort wieder frei.
+- Endet die App oder stürzt sie ab, schaltet der Helfer das Mithören selbst aus. Ein Neustart der Karte setzt es ohnehin zurück.
 
 ## 12. Was der DSP mit dem Ton macht, gemessen
 

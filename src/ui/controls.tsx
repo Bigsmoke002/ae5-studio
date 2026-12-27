@@ -108,12 +108,13 @@ interface PickProps {
   value: string;
   onPick: (v: string) => void;
   disabled?: boolean;
+  title?: string;
   width?: number;
 }
 
-export function Pick({ label, options, value, onPick, disabled, width = 210 }: PickProps) {
+export function Pick({ label, options, value, onPick, disabled, title, width = 210 }: PickProps) {
   return (
-    <label className="row">
+    <label className="row" title={title}>
       <span>{label}</span>
       <select value={value} disabled={disabled} style={{ width }} onChange={(e) => onPick(e.target.value)}>
         {options.map((o) => (

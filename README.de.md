@@ -17,10 +17,10 @@ Entwickelt und getestet auf einem Rechner: AE-5 Plus, CachyOS, KDE Plasma unter 
 | rechts | Pegel, Lautstärke, links und rechts getrennt, Kopfhörer/Lautsprecher, Stumm, geschätzte dB(A) |
 | Klang | Surround, Crystalizer, X-Bass, Dialog+, Smart Volume, Scout Mode, virtuelles 7.1 |
 | Feiner EQ | bis zu 20 Filter mit freier Frequenz, Stärke und Güte, Kurven von AutoEq und Equalizer APO, Crossfeed |
-| Kopfhörer | Verstärkung, DAC-Filter, Erkennung, Abtastrate, Puffer |
+| Kopfhörer | Verstärkung, DAC-Filter, Erkennung, Abtastrate bis 96 kHz, Puffer |
 | Lautsprecher | 2.0 bis 5.1, Pegel je Kanal, Bassumleitung, Kanaltest |
 | Dolby & DTS | Dolby Digital Live und DTS Connect über den optischen Ausgang |
-| Mikrofon | Eingang, Vorverstärkung, Rauschfilter, Voice Focus, 14 Stimmen |
+| Mikrofon | Eingang, Vorverstärkung, Rauschfilter, Voice Focus, 14 Stimmen, sich selbst hören |
 | Licht | LEDs auf der Karte und am Streifen, 7 Effekte |
 | Gehör | Kopfhörer wählen, Pegel, Wochenmenge, Grenze, auf Wunsch automatisch leiser |
 | Messen | Lautheit in LUFS, Spitzen, Dynamik, Stereobild, Phase, Testton |
@@ -31,11 +31,13 @@ Regler: senkrecht ziehen, Umschalt für fein, Mausrad, Pfeiltasten, Doppelklick 
 
 Beim ersten Start schaltet die App alle Klangeffekte aus, nur der EQ bleibt an. Der Knopf „Nur EQ“ macht das jederzeit wieder.
 
+„Mich selbst hören“ mischt das Mikrofon im Chip der Karte auf den Kopfhörer, ohne Umweg über den Rechner. Das geht nur mit einem Mikrofon am Eingang der AE-5, nicht mit einem USB-Mikrofon, und nicht über Lautsprecher, weil es dort pfeifen würde.
+
 Grau und mit „Nur mit SbAe9-Drv“ beschriftet ist, was der Kernel-Treiber nicht kann.
 
 Die Lautheit ist eine Schätzung auf etwa ±5 dB. Sie ersetzt keine Messung und keinen ärztlichen Rat.
 
-**Noch ungetestet:** Dolby und DTS an einem echten Receiver, die LEDs und der Neustart nach einem echten Absturz. LED-Streifen brauchen einen Treiber, der sie unterstützt.
+**Noch ungetestet:** Dolby und DTS an einem echten Receiver, Abtastraten über 48 kHz, „Mich selbst hören“ mit einem Mikrofon an der Karte, die LEDs und der Neustart nach einem echten Absturz. LED-Streifen brauchen einen Treiber, der sie unterstützt.
 
 „Feiner EQ“ und „Am Ohr“ mit Beispielwerten:
 
@@ -71,7 +73,7 @@ Entfernen: `sudo system/install.sh --uninstall`
 
 ## Was mit Root-Rechten installiert wird
 
-- `ae5-helper`, ein kleines Python-Skript. Es startet die Karte neu, ändert das PCIe-Stromsparen und setzt die LED-Farben. Geräte, die keine AE-5 sind, lehnt es ab. Neustart und Stromsparen fragen nach dem Passwort. Die LED-Farben nicht, das geht aber nur für die Person am Rechner.
+- `ae5-helper`, ein kleines Python-Skript. Es startet die Karte neu, ändert das PCIe-Stromsparen, setzt die LED-Farben und schaltet das Mithören des Mikrofons. Geräte, die keine AE-5 sind, lehnt es ab. Neustart und Stromsparen fragen nach dem Passwort. LED-Farben und Mithören nicht, das geht aber nur für die Person am Rechner.
 - Eine udev-Regel hält die Karte und die PCIe-Brücken davor wach, weil die Karte sonst vom Bus fallen kann. Das ist eine Vermutung, kein Nachweis. Abschalten: leere Datei `/etc/udev/rules.d/99-ae5-studio.rules` anlegen.
 
 Die App selbst läuft mit normalen Rechten und geht nicht ins Internet.
@@ -90,7 +92,8 @@ Der feine EQ braucht PipeWire 1.4 oder neuer.
 
 ```bash
 bun run dev                                     # Oberfläche mit erfundenen Werten, ohne Karte
-bun test src
+bun test ./src/
+python3 -I system/test_helper.py                 # Helfer, ohne Karte und ohne Root
 cd src-tauri && cargo test --lib                # mit AE-5 zusätzlich: -- --include-ignored
 ```
 

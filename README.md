@@ -17,9 +17,10 @@ The interface is in German. Developed and tested on one machine: AE-5 Plus, Cach
 - Technical details of the card, driver, PCIe link and PipeWire, live
 - Undo and redo for both EQs with Ctrl+Z and Ctrl+Shift+Z
 - Surround, Crystalizer, X-Bass, Dialog+, Smart Volume, Scout Mode, virtual 7.1
-- Headphone gain, DAC filter, sample rate, buffer, speaker setups from 2.0 to 5.1 with per-channel levels
+- Headphone gain, DAC filter, sample rate up to 96 kHz, buffer, speaker setups from 2.0 to 5.1 with per-channel levels
 - Dolby Digital Live and DTS Connect over the optical output, encoded by FFmpeg
 - Microphone input, noise reduction, voice effects
+- Hear yourself: the card's DSP mixes the microphone into your headphones without going through the computer. Needs a microphone plugged into the AE-5, not a USB one. Off with speakers, because it would howl
 - The five LEDs on the card
 - Loudness estimate in dB(A) for your headphones, per frequency range, with a weekly limit
 - Restarts the card without a reboot when it drops off the PCIe bus, then restores all settings
@@ -32,7 +33,7 @@ The loudness figures are estimates, accurate to about ±5 dB. They are no substi
 
 ![Loudness per frequency range, example values](docs/bilder/am-ohr.png)
 
-**Untested so far:** Dolby and DTS with a real receiver, the LEDs, and the card restart after a real crash. LED strips need a driver with strip support.
+**Untested so far:** Dolby and DTS with a real receiver, sample rates above 48 kHz, hearing yourself with a microphone on the card, the LEDs, and the card restart after a real crash. LED strips need a driver with strip support.
 
 ## Install
 
@@ -62,7 +63,7 @@ Remove it with `sudo system/install.sh --uninstall`.
 
 ## What gets installed with root rights
 
-- `ae5-helper`, a small Python script. It restarts the card, changes PCIe power saving and sets the LED colours. It refuses any device that is not an AE-5. Restart and power saving ask for your password. LED colours do not, but only work for the person sitting at the computer.
+- `ae5-helper`, a small Python script. It restarts the card, changes PCIe power saving, sets the LED colours and switches microphone monitoring. It refuses any device that is not an AE-5. Restart and power saving ask for your password. LED colours and monitoring do not, but only work for the person sitting at the computer.
 - A udev rule that keeps the card and the PCIe bridges above it awake, because the card may drop off the bus otherwise. That is a suspicion, not proven. To switch it off, create an empty file `/etc/udev/rules.d/99-ae5-studio.rules`.
 
 The app itself runs as your user and does not connect to the internet.
@@ -81,7 +82,8 @@ The fine EQ needs PipeWire 1.4 or newer.
 
 ```bash
 bun run dev                                     # interface with made-up values, no card needed
-bun test src
+bun test ./src/
+python3 -I system/test_helper.py                 # helper, no card and no root needed
 cd src-tauri && cargo test --lib                # add -- --include-ignored on a machine with an AE-5
 ```
 

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api } from "../lib/api";
 import { useStudio } from "../lib/studio";
 import { sameEq } from "../lib/softeq";
+import { hz } from "../lib/text";
 import type { Ae5FullState, UserProfile } from "../types/ae5";
 import { Button, Menu, Seg } from "./controls";
 
@@ -74,6 +75,7 @@ export function TopBar({ slot, onSlot, onCopy }: { slot: number; onSlot: (i: num
       },
       (e) => say(String(e))
     );
+  const rate = s.pipewire.cardRate;
   const dead = s.health.status === "hung" || s.health.status === "missing";
   const own = profiles.filter((p) => !p.builtin);
 
@@ -132,7 +134,9 @@ export function TopBar({ slot, onSlot, onCopy }: { slot: number; onSlot: (i: num
         </Button>
       </div>
       <div className="top-end">
-        <span className={dead ? "bad" : "dim"}>{dead ? "Karte hängt" : s.output.directMode ? "Karte läuft, Direct Mode" : "Karte läuft, 96 kHz"}</span>
+        <span className={dead ? "bad" : "dim"} title={dead ? undefined : "Abtastrate, mit der die Karte gerade abspielt"}>
+          {dead ? "Karte hängt" : !rate ? "Karte bereit" : `${s.output.directMode ? "Direct Mode" : "Karte läuft"}, ${hz(rate)}`}
+        </span>
         <Button onClick={recover} disabled={recovering > 0}>
           Karte neu starten
         </Button>

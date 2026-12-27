@@ -1,6 +1,6 @@
 // Nachgestellte Karte fuer den Browser. Zustaende ueber die Adresse, zum Beispiel
 // ?haengt, ?fremd (Ton laeuft woanders), ?stumm (Front zu), ?stille, ?sbae9, ?helfer, ?ohnedsp, ?uebersteuert,
-// ?effekte (Klangeffekte an), ?fein (feiner EQ mit Filtern)
+// ?effekte (Klangeffekte an), ?fein (feiner EQ mit Filtern), ?zuhoch (PipeWire schneller als die Karte), ?festerate (Regel hält die Karte auf 48 kHz)
 import type { Ae5FullState, AudioTelemetry, SignalInfo, UserProfile } from "../types/ae5";
 import { withBands, withControl, type ControlKey } from "./controls";
 import { eqAt, TYPICAL_MUSIC_DB } from "./loudness";
@@ -19,7 +19,7 @@ let s: Ae5FullState = {
   cardId: "Creative",
   cardName: "Sound BlasterX AE-5 Plus",
   capabilities: {
-    directMode: other, scoutMode: true, opticalMirror: other, lineOutVirtualization: other, micMonitor: other,
+    directMode: other, scoutMode: true, opticalMirror: other, lineOutVirtualization: other, micMonitor: other || on("helfer"),
     headphoneProfiles: other, headphoneVirtualization: other, speakerDistances: other, eqPregain: other,
     alsaOncardRgb: other, alsaStripRgb: other, helperRgbAvailable: on("helfer"), ac3EncoderReady: true, dtsEncoderReady: true,
   },
@@ -55,9 +55,9 @@ let s: Ae5FullState = {
       { name: "output:analog-stereo+input:analog-stereo", description: "Analoges Stereo Duplex" },
       { name: "output:analog-surround-51+input:analog-stereo", description: "Analog Surround 5.1-Ausgabe + Analoges Stereo-Eingang" },
     ],
-    isDefaultSink: !on("fremd"), defaultSinkName: "x", sampleRate: 48000, quantum: 1024, forceRate: 0, forceQuantum: 0,
+    isDefaultSink: !on("fremd"), defaultSinkName: "x", sampleRate: 48000, quantum: 1024, forceRate: on("zuhoch") ? 192000 : on("festerate") ? 96000 : 0, forceQuantum: 0,
     defaultSinkLabel: on("fremd") ? "Sound Blaster X1 Analoges Stereo" : "AE-5", sinkChannels: ["front-left", "front-right"],
-    activePort: "analog-output-headphones;output-headphones",
+    activePort: "analog-output-headphones;output-headphones", cardRate: on("stille") ? 0 : 48000, fixedRate: on("festerate") ? 48000 : 0,
   },
   encoder: { mode: "off", active: false, bitrateKbps: 640, upmixStereo: false, channels: 6, targetDevice: "", lastError: null, ac3Available: true, dtsAvailable: true },
   rgb: {
@@ -128,7 +128,11 @@ export const mockApi: Ae5Api = {
   getFullState: async () => s,
   setBool: (k, v) => done(k === "scout_mode" && v ? withBands(withControl(s, k, v), [2, 3, 3, -2, -2, 0, 3, 4, 3, 2]) : withControl(s, k as ControlKey, v)),
   setInt: (k, v) => done(k.startsWith("speaker_dist") ? s : withControl(s, k as ControlKey, v.length > 1 ? v : v[0])),
-  setEnum: (k, i) => done(withControl(s, k as ControlKey, i)),
+  setEnum: (k, i) => {
+    const next = withControl(s, k as ControlKey, i);
+    // wie in der App: Lautsprecher beenden das Mithoeren
+    return done(k === "output_select" && i !== 1 ? withControl(next, "mic_monitor", false) : next);
+  },
   setEqBand: (i, db) => done(withBands(s, s.eq.bandsDb.map((b, k) => (k === i ? db : b)))),
   setAllEqBands: (b) => done(withBands(s, b)),
   syncHardwareEq: async () => s,

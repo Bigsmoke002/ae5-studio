@@ -1,16 +1,21 @@
 import { api } from "../lib/api";
 import { useStudio } from "../lib/studio";
-import { de, num } from "../lib/text";
+import { de, hz, num } from "../lib/text";
 import { Button, Knob, Pick, Seg, Stack, Switch } from "../ui/controls";
 import { NeedsDriver } from "./NeedsDriver";
 
-const RATES = [0, 44100, 48000, 88200, 96000, 192000];
+const RATES = [0, 44100, 48000, 88200, 96000];
 const SIZES = [0, 64, 128, 256, 512, 1024, 2048];
 
 export function Headphones() {
   const { s, bool, int, pick, run } = useStudio();
   const { output: o, pipewire: pw, capabilities: can, jacks } = s;
-  const rates = can.directMode ? [...RATES, 384000] : RATES;
+  const possible = pw.fixedRate ? [0, pw.fixedRate] : can.directMode ? [...RATES, 192000, 384000] : RATES;
+  // PipeWire kann auf etwas stehen, das die Karte nicht mitmacht: dann zeigen, was los ist
+  const misfit = !possible.includes(pw.forceRate);
+  const rates = misfit ? [...possible, pw.forceRate] : possible;
+  const why = pw.fixedRate ? ` (Karte: ${hz(pw.fixedRate)})` : " (Karte: max. 96)";
+  const rateText = (r: number) => (r ? hz(r) + (misfit && r === pw.forceRate ? why : "") : pw.forceRate ? "Automatisch" : `Automatisch (${hz(pw.sampleRate)})`);
   return (
     <>
       <Stack>
@@ -47,7 +52,8 @@ export function Headphones() {
           label="Abtastrate"
           width={220}
           value={String(pw.forceRate)}
-          options={rates.map((r) => ({ value: String(r), text: r ? `${num(r / 1000, r % 1000 ? 1 : 0)} kHz` : `Automatisch (${num(pw.sampleRate / 1000, pw.sampleRate % 1000 ? 1 : 0)} kHz)` }))}
+          options={rates.map((r) => ({ value: String(r), text: rateText(r) }))}
+          title={pw.fixedRate ? `Eine WirePlumber-Regel (audio.rate) hält die Karte fest auf ${hz(pw.fixedRate)}. Eine andere Rate würde nur umgerechnet.` : undefined}
           onPick={(v) => void run(() => api.setAudioClock(Number(v), undefined))}
         />
         <Pick

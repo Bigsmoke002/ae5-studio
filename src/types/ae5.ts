@@ -133,6 +133,10 @@ export interface PipeWireState {
   defaultSinkLabel: string;
   sinkChannels: string[];
   activePort: string;
+  /** Womit die Karte gerade wirklich abspielt, 0 = Ausgang zu */
+  cardRate: number;
+  /** Von einer WirePlumber-Regel festgelegt, 0 = keine */
+  fixedRate: number;
 }
 
 export interface EncoderState {

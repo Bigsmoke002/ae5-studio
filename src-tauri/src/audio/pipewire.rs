@@ -145,6 +145,7 @@ pub fn query_pipewire_state(pci_bdf: &str) -> PipeWireState {
     let mut default_sink_label = String::new();
     let mut sink_channels = Vec::new();
     let mut active_port = String::new();
+    let mut fixed_rate = 0;
     for s in &sinks {
         let name = text(s, "name");
         if name == def {
@@ -157,6 +158,7 @@ pub fn query_pipewire_state(pci_bdf: &str) -> PipeWireState {
                 .filter(|c| !c.is_empty())
                 .collect();
             active_port = text(s, "active_port");
+            fixed_rate = fixed_rate_of(s);
         }
     }
 
@@ -176,7 +178,15 @@ pub fn query_pipewire_state(pci_bdf: &str) -> PipeWireState {
         default_sink_label,
         sink_channels,
         active_port,
+        card_rate: 0,
+        fixed_rate,
     }
+}
+
+/// `audio.rate` steht nur am Ausgang, wenn eine Regel es setzt. ALSA bekommt dann nie etwas anderes,
+/// egal worauf PipeWire gestellt ist.
+fn fixed_rate_of(sink: &serde_json::Value) -> u32 {
+    sink.get("properties").and_then(|p| text(p, "audio.rate").parse().ok()).unwrap_or(0)
 }
 
 pub fn set_card_profile(card_name: &str, profile: &str) -> Result<()> {
@@ -195,6 +205,26 @@ pub fn set_ae5_as_default_sink(pci_bdf: &str) -> Result<String> {
         .ok_or_else(|| anyhow!("PipeWire hat gerade keinen Ausgang für die AE-5. Unter „Ausgang“ ein Profil mit Ausgabe wählen."))?;
     set_default_sink(&name)?;
     Ok(name)
+}
+
+/// Mikrofoneingang der AE-5
+pub fn find_ae5_source(pci_bdf: &str) -> Option<String> {
+    let bdf = norm(pci_bdf);
+    let sources = run_cmd("pactl", &["list", "short", "sources"])?;
+    let mut names = sources.lines().filter_map(|l| l.split_whitespace().nth(1));
+    names.find(|n| !n.ends_with(".monitor") && is_ae5(n, &bdf)).map(String::from)
+}
+
+/// Mit wie viel Hertz die Karte gerade wirklich abspielt. 0, wenn der Ausgang zu ist
+pub fn card_rate(card: i32) -> u32 {
+    let hw = std::fs::read_to_string(format!("/proc/asound/card{card}/pcm0p/sub0/hw_params")).unwrap_or_default();
+    parse_rate(&hw)
+}
+
+fn parse_rate(hw: &str) -> u32 {
+    hw.lines()
+        .find_map(|l| l.strip_prefix("rate: ")?.split(' ').next()?.parse().ok())
+        .unwrap_or(0)
 }
 
 /// Mitgehoerter Ausgang: (Quelle, Beschriftung, ist es die AE-5?)
@@ -224,8 +254,10 @@ fn set_clock(key: &str, value: u32, allowed: &[u32]) -> Result<()> {
     )
 }
 
-pub fn set_sample_rate(rate: u32) -> Result<()> {
-    set_clock("clock.force-rate", rate, &[0, 44100, 48000, 88200, 96000, 192000, 384000])
+/// Mit dem Kernel-Treiber geht alles durch den DSP, und der schafft hoechstens 96 kHz.
+pub fn set_sample_rate(rate: u32, direct_mode: bool) -> Result<()> {
+    let rates = [0, 44100, 48000, 88200, 96000, 192000, 384000];
+    set_clock("clock.force-rate", rate, if direct_mode { &rates } else { &rates[..5] })
 }
 
 pub fn set_quantum(quantum: u32) -> Result<()> {
@@ -245,6 +277,25 @@ mod tests {
         assert_eq!(profiles.len(), 2);
         assert_eq!(profiles[1].name, "output:analog-stereo+input:analog-stereo");
         assert_eq!(profiles[1].description, "Analoges Stereo Duplex");
+    }
+
+    #[test]
+    fn rate_fixed_by_a_rule() {
+        let sink = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        assert_eq!(fixed_rate_of(&sink(r#"{"name":"a","properties":{"audio.rate":"48000"}}"#)), 48000);
+        assert_eq!(fixed_rate_of(&sink(r#"{"name":"a","properties":{"audio.channels":"2"}}"#)), 0);
+        assert_eq!(fixed_rate_of(&sink(r#"{"name":"a"}"#)), 0);
+    }
+
+    #[test]
+    fn real_rate_of_the_card() {
+        assert_eq!(parse_rate("access: MMAP_INTERLEAVED\nchannels: 2\nrate: 48000 (48000/1)\nperiod_size: 1024\n"), 48000);
+        assert_eq!(parse_rate("closed\n"), 0);
+    }
+
+    #[test]
+    fn too_fast_for_the_kernel_driver() {
+        assert!(set_sample_rate(192000, false).is_err());
     }
 
     #[test]

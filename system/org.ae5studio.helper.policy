@@ -42,4 +42,17 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/ae5-studio/ae5-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">rgb-stream</annotate>
   </action>
+
+  <!-- Eigenes Mikrofon auf dem Kopfhörer: ohne Passwort, aber nur für die Person am Rechner -->
+  <action id="org.ae5studio.helper.monitor">
+    <description>Mikrofon der Soundkarte mithören</description>
+    <message>Mikrofon der Soundkarte mithören</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/ae5-studio/ae5-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">mic-monitor</annotate>
+  </action>
 </policyconfig>
