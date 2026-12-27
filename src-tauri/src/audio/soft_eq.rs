@@ -2,6 +2,9 @@
 //! Karte. Er gilt fuer alles, was dort laeuft, und braucht kein zusaetzliches Ausgabegeraet.
 //! PipeWire vergisst ihn, sobald der Ausgang neu angelegt wird; `ApplySoftEq::hold` setzt ihn
 //! dann wieder ein.
+//!
+//! Dazu kommen auf Wunsch 30 feste Regler. Ihre Filter rechnet die Oberflaeche aus
+//! (`thirdFilters` in softeq.ts), hier haengen sie einfach hinten an der Kette.
 
 use crate::audio::pipewire::{ae5_node, tool};
 use anyhow::{anyhow, Result};
@@ -16,6 +19,8 @@ const SMOOTH_HZ: f32 = 400.0;
 /// Ein Schritt gilt erst mit dem naechsten Block, dann schwingt der Tiefpass noch aus.
 const FADED: Duration = Duration::from_millis(25);
 pub const MAX_FILTERS: usize = 20;
+/// Drei Regler je Oktave, 25 Hz bis 20 kHz
+pub const THIRDS: usize = 30;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -60,6 +65,20 @@ pub struct SoftEq {
     pub filters: Vec<SoftFilter>,
     /// 0 = aus, 1 … 3 = wie viel vom anderen Kanal dazukommt
     pub crossfeed: u8,
+    /// Die Oberflaeche zeigt 30 Regler statt der zehn aus der Karte
+    pub thirds: bool,
+    pub bands_on: bool,
+    /// Stellung der 30 Regler in dB, leer = noch nie benutzt
+    pub bands: Vec<f32>,
+    /// Die Filter dazu
+    pub band_filters: Vec<SoftFilter>,
+}
+
+fn tidy_filter(f: &mut SoftFilter) {
+    let ok = |v: f32, lo: f32, hi: f32, or: f32| if v.is_finite() { v.clamp(lo, hi) } else { or };
+    f.hz = ok(f.hz, 10.0, 21000.0, 1000.0);
+    f.db = ok(f.db, -30.0, 20.0, 0.0);
+    f.q = ok(f.q, 0.1, 30.0, 1.0);
 }
 
 impl SoftEq {
@@ -69,20 +88,40 @@ impl SoftEq {
         self.preamp = ok(self.preamp, -30.0, 12.0, 0.0);
         self.crossfeed = self.crossfeed.min(3);
         self.filters.truncate(MAX_FILTERS);
-        for f in &mut self.filters {
-            f.hz = ok(f.hz, 10.0, 20000.0, 1000.0);
-            f.db = ok(f.db, -30.0, 20.0, 0.0);
-            f.q = ok(f.q, 0.1, 30.0, 1.0);
+        self.filters.iter_mut().for_each(tidy_filter);
+        for b in &mut self.bands {
+            *b = ok(*b, -24.0, 15.0, 0.0);
+        }
+        for f in &mut self.band_filters {
+            tidy_filter(f);
+            (f.kind, f.on) = (FilterKind::Peak, true);
+        }
+        if self.bands.len() != THIRDS || self.band_filters.len() != THIRDS {
+            self.bands_on = false;
+            self.bands.clear();
+            self.band_filters.clear();
         }
         self
     }
 
+    /// Rechnet PipeWire irgendetwas davon?
+    pub fn running(&self) -> bool {
+        self.on || self.bands_on
+    }
+
+    /// Nur noch der EQ in der Karte
+    pub fn all_off(self) -> Self {
+        Self { on: false, thirds: false, bands_on: false, ..self }
+    }
+
     fn active(&self) -> impl Iterator<Item = &SoftFilter> {
-        self.filters.iter().filter(|f| self.on && f.on)
+        let own = self.filters.iter().filter(|f| self.on && f.on);
+        // Immer alle 30, auch die auf 0 dB: so bleibt der Aufbau gleich, wenn man an einem zieht.
+        own.chain(self.band_filters.iter().filter(|_| self.bands_on))
     }
 
     fn has_filters(&self) -> bool {
-        self.on && (self.preamp != 0.0 || self.active().next().is_some())
+        self.running() && (self.preamp != 0.0 || self.active().next().is_some())
     }
 
     fn pre(&self) -> f32 {
@@ -150,9 +189,19 @@ impl SoftEq {
         self.active().map(|f| f.kind.label()).collect::<Vec<_>>().join(",") + ";"
     }
 
-    /// So lange braucht eine frisch gesetzte Kette, bis sie eingeschwungen ist
-    fn settle(&self) -> Duration {
-        let slowest = self.active().map(|f| 3.0 * f.q / (std::f32::consts::PI * f.hz)).fold(0.0, f32::max);
+    /// So lange braucht eine frisch gesetzte Kette, bis sie eingeschwungen ist. Es zaehlt nur, was
+    /// sich gegenueber `before` geaendert hat: der Rest laeuft ungestoert weiter, auch ungehoert.
+    fn settle(&self, before: &[(String, f32)], now: &[(String, f32)]) -> Duration {
+        let slowest = self
+            .active()
+            .enumerate()
+            .filter(|(i, f)| {
+                let part = 1 + i * 3..4 + i * 3;
+                let quiet = f.db == 0.0 && matches!(f.kind, FilterKind::Peak | FilterKind::LowShelf | FilterKind::HighShelf);
+                !quiet && before.get(part.clone()) != now.get(part)
+            })
+            .map(|(_, f)| 3.0 * f.q / (std::f32::consts::PI * f.hz))
+            .fold(0.0, f32::max);
         Duration::from_millis(25 + (slowest * 1000.0).min(150.0) as u64)
     }
 
@@ -194,7 +243,8 @@ struct Applied {
     shape: String,
     /// Kette, die gerade zu hoeren ist; None = Durchgang
     chain: Option<char>,
-    values: Vec<(String, f32)>,
+    /// zuletzt gesetzte Werte der Ketten a und b
+    values: [Vec<(String, f32)>; 2],
     /// Vorverstaerkung, bei der gerade umgebaut wird
     pre: f32,
     crossfeed: u8,
@@ -226,6 +276,10 @@ fn set_params(node: u32, params: &[(String, String)]) -> Result<()> {
 fn set_values(node: u32, values: &[(String, f32)]) -> Result<()> {
     let v: Vec<_> = values.iter().map(|(k, v)| (k.clone(), format!("{v:.6}"))).collect();
     set_params(node, &v)
+}
+
+const fn at(chain: char) -> usize {
+    (chain == 'b') as usize
 }
 
 const fn other(chain: char) -> char {
@@ -291,7 +345,7 @@ impl ApplySoftEq {
             }
             set_params(node, &[(GRAPH.into(), quoted(&eq.graph(now.pre)))])?;
             now.shape.clone_from(&shape);
-            now.values.clear();
+            now.values = Default::default();
             // Grosse Ketten brauchen einen Moment, bis PipeWire sie meldet.
             let arrived = || {
                 (0..15).any(|n| {
@@ -305,10 +359,10 @@ impl ApplySoftEq {
             }
         }
         if !shape.is_empty() {
-            let same = now.chain.filter(|&c| now.values == eq.values(c));
+            let same = now.chain.filter(|&c| now.values[at(c)] == eq.values(c));
             if let Some(c) = same {
                 // Nur bestaetigen. Gleiche Werte noch einmal zu setzen ist nicht zu hoeren.
-                let mut v = now.values.clone();
+                let mut v = now.values[at(c)].clone();
                 v.extend([(format!("{c}g:Add"), 1.0), (format!("{}g:Add", other(c)), 0.0)]);
                 set_values(node, &v)?;
             } else {
@@ -318,11 +372,11 @@ impl ApplySoftEq {
                     thread::sleep(t.saturating_duration_since(Instant::now()));
                 }
                 set_values(node, &values)?;
-                thread::sleep(eq.settle());
+                thread::sleep(eq.settle(&now.values[at(next)], &values));
                 fade(node, now.chain, Some(next))?;
                 now.chain = Some(next);
                 now.faded = Some(Instant::now() + FADED);
-                now.values = values;
+                now.values[at(next)] = values;
                 now.pre = eq.pre();
             }
         }
@@ -339,7 +393,7 @@ impl ApplySoftEq {
     /// Ist der Ausgang neu angelegt worden, den EQ wieder einsetzen. Sonst nur die Werte
     /// nachreichen: solange der Ausgang noch anlaeuft, rechnet PipeWire sonst ohne sie.
     pub fn hold(&self, eq: &SoftEq, pci_bdf: &str) {
-        if eq.on {
+        if eq.running() {
             if let Err(e) = self.apply(eq, pci_bdf) {
                 log::warn!("{e}");
             }
@@ -407,6 +461,32 @@ mod tests {
             eprintln!("GESETZT");
             std::io::stdin().read_line(&mut String::new()).unwrap();
         }
+    }
+
+    fn thirty(db: f32) -> SoftEq {
+        let band_filters = (0..30).map(|i| SoftFilter { hz: 25.0 * 2f32.powf(i as f32 / 3.0), db: if i == 16 { db } else { 0.0 }, ..filter(FilterKind::Peak, true) }).collect();
+        SoftEq { bands_on: true, bands: vec![0.0; 30], band_filters, ..Default::default() }
+    }
+
+    #[test]
+    fn moving_a_slider_never_rebuilds_the_chain() {
+        let (a, b) = (thirty(0.0).tidy(), thirty(-6.0).tidy());
+        assert!(a.bands_on && a.shape() == b.shape());
+        assert_eq!(a.graph(1.0).matches("bq_peaking").count(), 60);
+        // nur 1 kHz hat sich geaendert, also muss niemand auf den Tiefbass warten
+        assert_eq!(b.settle(&a.values('a'), &b.values('a')), Duration::from_millis(25));
+        assert_eq!(a.settle(&[], &a.values('a')), Duration::from_millis(25));
+        let mut low = a.clone();
+        low.band_filters[0].db = 3.0;
+        assert!(low.settle(&a.values('b'), &low.values('b')) > Duration::from_millis(60));
+    }
+
+    #[test]
+    fn half_a_set_of_sliders_is_no_set() {
+        let mut eq = thirty(3.0);
+        eq.band_filters.pop();
+        assert!(!eq.tidy().running());
+        assert!(!serde_json::from_str::<SoftEq>(r#"{"on":false,"preamp":-3,"filters":[],"crossfeed":0}"#).unwrap().running());
     }
 
     #[test]

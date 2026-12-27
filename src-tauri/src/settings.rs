@@ -2,6 +2,7 @@
 
 use crate::audio::soft_eq::SoftEq;
 use crate::hal::models::{RgbZoneConfig, SavedControl};
+use crate::programs::{BeforeProgram, ProgramRule};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
@@ -39,6 +40,9 @@ pub struct Settings {
     pub only_eq_done: bool,
     /// Letzter Reglerstand, solange die Karte gesund war
     pub last_good: Vec<SavedControl>,
+    /// Programme mit eigenem Profil
+    pub programs: Vec<ProgramRule>,
+    pub before_program: Option<BeforeProgram>,
 }
 
 pub struct SettingsStore {

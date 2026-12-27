@@ -3,15 +3,9 @@ import { hzAt, xOf } from "../lib/axis";
 import { dotColour } from "../lib/colours";
 import type { Fine } from "../lib/fine";
 import type { Hearing } from "../lib/hearing";
-import { hasGain, KINDS, response, softAt, type SoftFilter } from "../lib/softeq";
+import { hasGain, KINDS, response, softAt, thirdsAt, type SoftFilter } from "../lib/softeq";
 import { signed } from "../lib/text";
-import { effectPath, H, points, smooth, W, yOf } from "./curve";
-
-const N = 320;
-const XS = Array.from({ length: N + 1 }, (_, i) => i / N);
-const HZ = XS.map(hzAt);
-const path = (dbs: number[], range: number) =>
-  dbs.map((d, i) => `${i ? "L" : "M"}${(XS[i] * W).toFixed(1)} ${Math.max(-20, Math.min(H + 20, yOf(d, range))).toFixed(1)}`).join("");
+import { CURVE_HZ, effectPath, H, path, points, smooth, W, yOf } from "./curve";
 
 /** Feines Raster wie auf Messpapier: 20, 30, 40 … 100, 200 … */
 const RASTER = [10, 100, 1000, 10000]
@@ -112,10 +106,11 @@ export function FineView({ hearing, fine, sel, onSel, range }: { hearing: Hearin
   const { eq, rate } = fine;
   const { settings } = hearing;
   const colour = (f: SoftFilter) => dotColour(settings.theme, xOf(f.hz));
-  const parts = useMemo(() => eq.filters.map((f) => (f.on ? path(HZ.map((hz) => response(f, hz, rate)), range) : "")), [eq.filters, rate, range]);
-  const total = useMemo(() => path(HZ.map((hz) => softAt({ ...eq, on: true }, hz, rate)), range), [eq, rate, range]);
+  const parts = useMemo(() => eq.filters.map((f) => (f.on ? path(CURVE_HZ.map((hz) => response(f, hz, rate)), range) : "")), [eq.filters, rate, range]);
+  const total = useMemo(() => path(CURVE_HZ.map((hz) => softAt({ ...eq, on: true }, hz, rate)), range), [eq, rate, range]);
   const effect = settings.showEffect && hearing.effect ? effectPath(hearing.effect, range) : "";
   const { bands } = hearing;
+  const thirds = useMemo(() => eq.bandsOn && path(CURVE_HZ.map((hz) => thirdsAt(eq, hz, rate)), range), [eq, rate, range]);
 
   return (
     <>
@@ -131,6 +126,7 @@ export function FineView({ hearing, fine, sel, onSel, range }: { hearing: Hearin
           ) : null
         )}
         {bands && <path className="ghost" d={smooth(points(bands, range))} />}
+        {thirds && <path className="ghost" d={thirds} />}
         {effect && <path className="effect" d={effect} />}
         <path d={total} className="curve" stroke={eq.on ? "#f3f1ec" : "#7a7c80"} />
       </svg>

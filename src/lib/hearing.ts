@@ -7,7 +7,7 @@ import {
 import { BAND_HZ } from "./measurements";
 import type { Theme } from "./colours";
 import { onMeter } from "./meter";
-import { softAt } from "./softeq";
+import { running, softAt } from "./softeq";
 
 export interface HearingSettings {
   phone: "supermix5" | "dt700prox" | "eigener";
@@ -130,7 +130,7 @@ export function useHearing(s: Ae5FullState): Hearing {
   const applies = o.outputSelect === 1 && !o.masterMuted && o.frontOn && s.health.memEnabled;
   const eqOn = s.eq.enabled && (s.sbx.enabled || s.backend !== "stock_ca0132") && !o.directMode;
 
-  const soft = s.softEqActive && s.softEq.on ? s.softEq : null;
+  const soft = s.softEqActive && running(s.softEq) ? s.softEq : null;
   const rate = s.pipewire.sampleRate || 48000;
   const softDb = useMemo(() => soft && BAND_HZ.map((f) => softAt(soft, f, rate)), [soft, rate]);
   const input = { softDb, levelDb: o.levelDb, gain: o.headphoneGain, phone, offsetDb: settings.offsetDb, limitDb: settings.limitDb, eqDb: eqOn ? s.eq.bandsDb : null };

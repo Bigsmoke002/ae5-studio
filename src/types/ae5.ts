@@ -308,4 +308,14 @@ export interface UserProfile {
   softEq?: SoftEq | null;
 }
 
-export const EQ_LABELS = ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"] as const;
+/** Ein Programm, das Ton ausgibt oder ein eigenes Profil hat */
+export interface Program {
+  app: string;
+  name: string;
+  volume: number;
+  muted: boolean;
+  playing: boolean;
+  profile: string | null;
+  /** Sein Profil ist gerade eingestellt. */
+  active: boolean;
+}

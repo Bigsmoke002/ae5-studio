@@ -9,3 +9,40 @@ Terminal=false
 Categories=AudioVideo;Audio;Mixer;
 Keywords=Sound Blaster;AE-5;Equalizer;Dolby;DTS;Lautstärke;
 StartupWMClass=ae5-studio
+Actions=Lauter;Leiser;Stumm;Eq;Kopfhoerer;Lautsprecher;
+
+[Desktop Action Lauter]
+Name=Louder
+Name[de]=Lauter
+Exec=ae5-studio --lauter
+Icon=audio-volume-high
+
+[Desktop Action Leiser]
+Name=Quieter
+Name[de]=Leiser
+Exec=ae5-studio --leiser
+Icon=audio-volume-low
+
+[Desktop Action Stumm]
+Name=Mute or unmute
+Name[de]=Stumm, wieder an
+Exec=ae5-studio --stumm
+Icon=audio-volume-muted
+
+[Desktop Action Eq]
+Name=Equalizer on or off
+Name[de]=EQ aus, wieder an
+Exec=ae5-studio --eq
+Icon=view-media-equalizer
+
+[Desktop Action Kopfhoerer]
+Name=Switch to headphones
+Name[de]=Kopfhörer
+Exec=ae5-studio --kopfhoerer
+Icon=audio-headphones
+
+[Desktop Action Lautsprecher]
+Name=Switch to speakers
+Name[de]=Lautsprecher
+Exec=ae5-studio --lautsprecher
+Icon=audio-speakers

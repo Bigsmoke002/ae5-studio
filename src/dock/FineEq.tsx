@@ -4,10 +4,12 @@ import { xOf } from "../lib/axis";
 import { dotColour } from "../lib/colours";
 import type { Fine } from "../lib/fine";
 import type { Hearing } from "../lib/hearing";
-import { formatEq, hasGain, KINDS, MAX_FILTERS, parseEq, type FilterKind } from "../lib/softeq";
+import { formatEq, hasGain, KINDS, MAX_FILTERS, type FilterKind } from "../lib/softeq";
+import type { Sliders } from "../lib/sliders";
 import { useStudio } from "../lib/studio";
 import { num, signed } from "../lib/text";
 import { Button, Knob, NumberBox, Seg, Stack, Switch } from "../ui/controls";
+import { PasteCurve } from "../ui/PasteCurve";
 
 const START = [
   { kind: "lowShelf", hz: 100, q: 0.7 },
@@ -17,17 +19,16 @@ const START = [
   { kind: "highShelf", hz: 9000, q: 0.7 },
 ] as const;
 
-export function FineEq({ hearing, fine, sel, onSel }: { hearing: Hearing; fine: Fine; sel: number | null; onSel: (i: number | null) => void }) {
+export function FineEq({ hearing, fine, sliders, sel, onSel }: { hearing: Hearing; fine: Fine; sliders: Sliders; sel: number | null; onSel: (i: number | null) => void }) {
   const { s, run, say } = useStudio();
-  const [paste, setPaste] = useState<string | null>(null);
+  const [paste, setPaste] = useState(false);
   const { eq } = fine;
   const { autoPreamp, theme } = hearing.settings;
-  const read = paste === null ? null : parseEq(paste);
   const full = eq.filters.length >= MAX_FILTERS;
   return (
     <>
       <Stack>
-        <Switch label="Feiner EQ" on={eq.on} onFlip={(on) => fine.change({ on })} title="Rechnet in PipeWire, vor der Karte. Der EQ mit den zehn Reglern bleibt davon unberührt." />
+        <Switch label="Feiner EQ" on={eq.on} onFlip={(on) => fine.change({ on })} title="Rechnet in PipeWire, vor der Karte. Der EQ mit den Reglern bleibt davon unberührt." />
         <Switch
           label="Vorher leiser, automatisch"
           on={autoPreamp}
@@ -35,12 +36,12 @@ export function FineEq({ hearing, fine, sel, onSel }: { hearing: Hearing; fine: 
             hearing.set({ autoPreamp: on });
             if (on) fine.change({}, true);
           }}
-          title="Senkt vor den Filtern genau so viel, wie die höchste Anhebung ausmacht. So übersteuert nichts."
+          title="Senkt vor den Filtern und den 30 Reglern genau so viel, wie die höchste Anhebung ausmacht. So übersteuert nichts."
         />
-        <Switch label="Nach dem Anmelden setzen" on={s.softEqLogin} onFlip={(on) => void run(() => api.setSoftEqLogin(on))} title="Setzt den feinen EQ gleich nach dem Anmelden, auch ohne die App zu öffnen" />
+        <Switch label="Nach dem Anmelden setzen" on={s.softEqLogin} onFlip={(on) => void run(() => api.setSoftEqLogin(on))} title="Setzt den feinen EQ und die 30 Regler gleich nach dem Anmelden, auch ohne die App zu öffnen" />
         <Seg label="Crossfeed für Kopfhörer" options={["Aus", "Leicht", "Mittel", "Stark"]} value={eq.crossfeed} onPick={(crossfeed) => fine.change({ crossfeed, on: crossfeed > 0 || eq.on })} title="Mischt etwas vom linken Kanal nach rechts und umgekehrt, wie bei Lautsprechern. Hilft bei alten Aufnahmen mit harter Trennung." />
       </Stack>
-      <Knob label="Vorher" min={-24} max={6} step={0.1} value={eq.preamp} text={`${num(eq.preamp, 1)} dB`} reset={0} off={!eq.on} disabled={autoPreamp} onChange={(preamp) => fine.change({ preamp }, false)} />
+      <Knob label="Vorher" min={-24} max={6} step={0.1} value={eq.preamp} text={`${num(eq.preamp, 1)} dB`} reset={0} off={!eq.on && !eq.bandsOn} disabled={autoPreamp} onChange={(preamp) => fine.change({ preamp }, false)} />
       {eq.filters.length ? (
         <div className="filters" role="table" aria-label="Filter">
           <div className="filter-row filter-head" role="row">
@@ -98,7 +99,7 @@ export function FineEq({ hearing, fine, sel, onSel }: { hearing: Hearing; fine: 
         <Button disabled={full} title={full ? `Höchstens ${MAX_FILTERS}` : undefined} onClick={() => onSel(fine.add({}))}>
           Filter dazu
         </Button>
-        <Button onClick={() => setPaste("")} title="Fertige Kurven von AutoEq oder Equalizer APO einfügen">
+        <Button onClick={() => setPaste(true)} title="Fertige Kurven von AutoEq oder Equalizer APO einfügen">
           Kurve einfügen
         </Button>
         <Button disabled={!eq.filters.length} onClick={() => void navigator.clipboard.writeText(formatEq(eq)).then(() => say("Kurve als Text kopiert."), () => say("Kopieren ging nicht."))}>
@@ -108,30 +109,16 @@ export function FineEq({ hearing, fine, sel, onSel }: { hearing: Hearing; fine: 
           Alle löschen
         </Button>
       </Stack>
-      {paste !== null && read && (
-        <div className="modal" onClick={(e) => e.target === e.currentTarget && setPaste(null)}>
-          <div role="dialog" aria-label="Kurve einfügen">
-            <p className="modal-text">Text von AutoEq („ParametricEQ.txt“) oder Equalizer APO. Er ersetzt die jetzigen Filter.</p>
-            <textarea autoFocus className="short" value={paste} onChange={(e) => setPaste(e.target.value)} aria-label="Kurve als Text" placeholder={"Preamp: -6.2 dB\nFilter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.70\nFilter 2: ON PK Fc 2934 Hz Gain -4.1 dB Q 1.93"} />
-            <div className="modal-end">
-              <span className="dim">
-                {!paste.trim() ? "" : read.eq.filters.length ? `${read.eq.filters.length} Filter erkannt${read.skipped ? `, ${read.skipped} übersprungen` : ""}` : "Darin sind keine Filter, die ich lesen kann."}
-              </span>
-              <Button onClick={() => setPaste(null)}>Abbrechen</Button>
-              <Button
-                primary
-                disabled={!read.eq.filters.length}
-                onClick={() => {
-                  fine.change({ on: true, filters: read.eq.filters, preamp: read.eq.preamp });
-                  onSel(null);
-                  setPaste(null);
-                }}
-              >
-                Übernehmen
-              </Button>
-            </div>
-          </div>
-        </div>
+      {paste && (
+        <PasteCurve
+          into="filters"
+          fine={fine}
+          sliders={sliders}
+          onClose={(taken) => {
+            setPaste(false);
+            if (taken) onSel(null);
+          }}
+        />
       )}
     </>
   );

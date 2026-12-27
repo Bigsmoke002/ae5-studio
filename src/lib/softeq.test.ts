@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { formatEq, NO_EQ, parseEq, response, safePreamp, softAt, tidy, type SoftFilter } from "./softeq";
+import { formatEq, formatGraphic, NO_EQ, parseEq, parseGraphic, response, safePreamp, sameEq, softAt, THIRD_HZ, thirdFilters, tidy, type SoftFilter } from "./softeq";
 
 const f = (p: Partial<SoftFilter>): SoftFilter => ({ kind: "peak", hz: 1000, db: 6, q: 2, on: true, ...p });
 
@@ -42,4 +42,36 @@ test("Reserve deckt die hoechste Anhebung", () => {
   for (let hz = 20; hz < 20000; hz *= 1.05) expect(softAt({ ...eq, preamp: pre }, hz, 48000)).toBeLessThan(0.06);
   expect(safePreamp({ ...eq, filters: [f({ db: -5 })] }, 48000)).toBe(0);
   expect(softAt({ ...eq, on: false }, 1000, 48000)).toBe(0);
+});
+
+test("30 Regler: die Kurve geht genau durch jeden, bei jedem Takt", () => {
+  const shapes = [THIRD_HZ.map(() => 6), THIRD_HZ.map((_, i) => (i % 2 ? 6 : -6)), THIRD_HZ.map((_, i) => (i === 16 ? 15 : 0)), THIRD_HZ.map((_, i) => (i < 15 ? 6 : -12))];
+  for (const rate of [44100, 48000, 96000, 192000])
+    for (const bands of shapes) {
+      const eq = { ...NO_EQ, bandsOn: true, bands, bandFilters: thirdFilters(bands, rate) };
+      THIRD_HZ.forEach((hz, i) => expect(Math.abs(softAt(eq, hz, rate) - bands[i])).toBeLessThan(0.05));
+      expect(eq.bandFilters.every((f) => Math.abs(f.db) <= 30 && f.q > 0.1)).toBe(true);
+    }
+});
+
+test("30 Regler: dazwischen haengt nichts durch", () => {
+  const eq = { ...NO_EQ, bandsOn: true, bands: Array(30).fill(6), bandFilters: thirdFilters(Array(30).fill(6), 48000) };
+  for (let x = 0; x <= 29; x += 0.25) expect(Math.abs(softAt(eq, 1000 * 2 ** ((x - 16) / 3), 48000) - 6)).toBeLessThan(0.5);
+  expect(safePreamp(eq, 48000)).toBeLessThan(-5.9);
+});
+
+test("GraphicEQ von AutoEq kommt auf die 30 Regler", () => {
+  const b = parseGraphic("GraphicEQ: 20 -6.0; 100 -3; 1000 0; 10000 6; 20000 6")!;
+  expect(b).toHaveLength(30);
+  expect([b[16], b[26], b[29]]).toEqual([0, 6, 6]);
+  expect(b[0]).toBeLessThan(-5);
+  expect(parseGraphic(formatGraphic(b))).toEqual(b);
+  expect(parseGraphic("Preamp: -6 dB")).toBeNull();
+});
+
+test("Ausgeschaltet klingt ausgeschaltet", () => {
+  const a = { ...NO_EQ, thirds: true, bands: Array(30).fill(3), bandFilters: thirdFilters(Array(30).fill(3), 48000) };
+  expect(softAt(a, 1000, 48000)).toBe(0);
+  expect(sameEq(a, NO_EQ)).toBe(true);
+  expect(sameEq({ ...a, bandsOn: true }, NO_EQ)).toBe(false);
 });

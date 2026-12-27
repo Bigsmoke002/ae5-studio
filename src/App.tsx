@@ -8,11 +8,13 @@ import { Encoder as EncoderPanel } from "./dock/Encoder";
 import { Headphones as HeadphonesPanel } from "./dock/Headphones";
 import { Light as LightPanel } from "./dock/Light";
 import { Mic as MicPanel } from "./dock/Mic";
+import { Programs } from "./dock/Programs";
 import { Sound as SoundPanel } from "./dock/Sound";
 import { Speakers as SpeakersPanel } from "./dock/Speakers";
 import { api } from "./lib/api";
 import { useFine } from "./lib/fine";
 import { useHearing } from "./lib/hearing";
+import { useSliders } from "./lib/sliders";
 import { StudioProvider, useStudio } from "./lib/studio";
 import { useTone } from "./lib/tone";
 import { useUndo } from "./lib/undo";
@@ -35,6 +37,7 @@ const Speakers = memo(SpeakersPanel);
 const TABS = [
   ["klang", "Klang"],
   ["fein", "Feiner EQ"],
+  ["programme", "Programme"],
   ["kopfhoerer", "Kopfhörer"],
   ["lautsprecher", "Lautsprecher"],
   ["dolby", "Dolby & DTS"],
@@ -56,14 +59,17 @@ const read = <T,>(key: string, fallback: T): T => {
 };
 
 function Studio() {
-  const { s, bands, int, notice, say, run } = useStudio();
+  const { s, bool, int, notice, say, run } = useStudio();
   const [tab, openTab] = useState<Tab>("klang");
   const [view, setView] = useState<View>("eq");
   const [sel, setSel] = useState<number | null>(null);
-  const [slot, setSlot] = useState(() => read("ae5.platz", 0));
-  const [other, setOther] = useState<number[]>(() => read("ae5.andere", Array(10).fill(0)));
   const hearing = useHearing(s);
   const fine = useFine(hearing);
+  const sliders = useSliders(fine);
+  // Kurve A und B gibt es fuer zehn und fuer 30 Regler getrennt.
+  const many = sliders.thirds ? 1 : 0;
+  const [slots, setSlots] = useState(() => [read("ae5.platz", 0), read("ae5.platz30", 0)]);
+  const [others, setOthers] = useState<number[][]>(() => [read("ae5.andere", Array(10).fill(0)), read("ae5.andere30", Array(30).fill(0))]);
   const tone = useTone();
   useUndo();
 
@@ -94,18 +100,20 @@ function Studio() {
     }
   });
 
-  useEffect(() => localStorage.setItem("ae5.platz", JSON.stringify(slot)), [slot]);
-  useEffect(() => localStorage.setItem("ae5.andere", JSON.stringify(other)), [other]);
+  useEffect(() => slots.forEach((v, i) => localStorage.setItem(["ae5.platz", "ae5.platz30"][i], JSON.stringify(v))), [slots]);
+  useEffect(() => others.forEach((v, i) => localStorage.setItem(["ae5.andere", "ae5.andere30"][i], JSON.stringify(v))), [others]);
 
-  const at = useRef({ mine: s.eq.bandsDb, other, slot });
-  at.current = { mine: s.eq.bandsDb, other, slot };
+  const put = <T,>(list: T[], v: T) => list.map((x, i) => (i === many ? v : x));
+  const at = useRef({ sliders, others, many, put });
+  at.current = { sliders, others, many, put };
   const swap = useCallback(() => {
-    const { mine, other, slot } = at.current;
-    bands(other);
-    setOther(mine);
-    setSlot(1 - slot);
-  }, [bands]);
-  const copy = useCallback(() => setOther(at.current.mine), []);
+    const { sliders, others, many, put } = at.current;
+    sliders.set(others[many]);
+    setOthers((o) => put(o, [...sliders.values]));
+    setSlots((o) => put(o, 1 - o[many]));
+  }, []);
+  const copy = useCallback(() => setOthers((o) => at.current.put(o, [...at.current.sliders.values])), []);
+  const flat = useCallback(() => at.current.sliders.set(at.current.sliders.values.map(() => 0)), []);
 
   const closed = s.output.outputSelect === 1 && !s.output.frontOn && s.backend === "stock_ca0132";
   const sink = s.pipewire.defaultSinkLabel.replace(/ Analoges Stereo.*| Analog Stereo.*/, "");
@@ -113,9 +121,9 @@ function Studio() {
 
   return (
     <div className="app">
-      <TopBar slot={slot} onSlot={swap} onCopy={copy} />
+      <TopBar slot={slots[many]} onSlot={swap} onCopy={copy} onFlat={flat} />
       <div className="stage">
-        <EqGraph hearing={hearing} ghost={other} view={view} onView={pickView} fine={fine} sel={sel} onSel={setSel} />
+        <EqGraph hearing={hearing} sliders={sliders} ghost={others[many]} view={view} onView={pickView} fine={fine} sel={sel} onSel={setSel} />
         <CrashOverlay />
       </div>
       <SideBar hearing={hearing} openHearing={() => setTab("gehoer")} />
@@ -144,6 +152,14 @@ function Studio() {
             </button>
           </div>
         )}
+        {sliders.thirds && sliders.inCard && !s.sbx.scoutMode && (
+          <div>
+            <span>Zu den 30 Reglern kommt gerade noch der EQ in der Karte dazu.</span>
+            <button className="btn" onClick={() => bool("eq_enabled", false)}>
+              Ausschalten
+            </button>
+          </div>
+        )}
         {elsewhere && (
           <div>
             <span>Der Ton läuft gerade über {sink || "ein anderes Gerät"}.</span>
@@ -163,7 +179,8 @@ function Studio() {
         </nav>
         <div className="dock-body" data-tab={tab}>
           {tab === "klang" && <Sound />}
-          {tab === "fein" && <FineEq hearing={hearing} fine={fine} sel={sel} onSel={setSel} />}
+          {tab === "fein" && <FineEq hearing={hearing} fine={fine} sliders={sliders} sel={sel} onSel={setSel} />}
+          {tab === "programme" && <Programs />}
           {tab === "messen" && <Measure tone={tone} />}
           {tab === "technik" && <Tech />}
           {tab === "kopfhoerer" && <Headphones />}

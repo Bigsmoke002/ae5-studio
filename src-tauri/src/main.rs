@@ -8,5 +8,18 @@ fn main() {
         }
         return;
     }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match ae5_studio_lib::actions::from_command_line(&args) {
+        Some(Ok(())) => return,
+        Some(Err(e)) => {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
+        None => {}
+    }
+    // Laeuft die App schon, reicht es, ihr Fenster nach vorn zu holen.
+    if ae5_studio_lib::actions::hand_over() {
+        return;
+    }
     ae5_studio_lib::run()
 }

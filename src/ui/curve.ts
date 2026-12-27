@@ -1,14 +1,14 @@
-import { xOf } from "../lib/axis";
+import { hzAt, xOf } from "../lib/axis";
 import { BAND_HZ } from "../lib/measurements";
 
-/** Zeichenflaeche des EQ: 1000 x 500, jeder Regler hat eine Spalte von 100. */
+/** Zeichenflaeche des EQ: 1000 x 500, die Regler teilen sie in gleich breite Spalten. */
 export const W = 1000;
 export const H = 500;
 
 export const yOf = (db: number, range: number) => H / 2 - (db / range) * (H / 2);
 
 export function points(values: readonly number[], range: number): [number, number][] {
-  const p = values.map((g, i): [number, number] => [(i + 0.5) * 100, yOf(g, range)]);
+  const p = values.map((g, i): [number, number] => [((i + 0.5) * W) / values.length, yOf(g, range)]);
   return [[0, p[0][1]], ...p, [W, p[p.length - 1][1]]];
 }
 
@@ -64,3 +64,10 @@ export function effectPath(values: readonly (number | null)[], range: number): s
   });
   return d;
 }
+
+const N = 320;
+const XS = Array.from({ length: N + 1 }, (_, i) => i / N);
+export const CURVE_HZ = XS.map(hzAt);
+/** Ausgerechneter Verlauf, ein Wert je Stelle aus CURVE_HZ */
+export const path = (dbs: number[], range: number) =>
+  dbs.map((d, i) => `${i ? "L" : "M"}${(XS[i] * W).toFixed(1)} ${Math.max(-20, Math.min(H + 20, yOf(d, range))).toFixed(1)}`).join("");

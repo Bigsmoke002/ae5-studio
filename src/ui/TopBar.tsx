@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api } from "../lib/api";
 import { useStudio } from "../lib/studio";
-import { sameEq } from "../lib/softeq";
+import { running, sameEq } from "../lib/softeq";
 import { hz } from "../lib/text";
 import type { Ae5FullState, UserProfile } from "../types/ae5";
 import { Button, Menu, Seg } from "./controls";
@@ -10,7 +10,7 @@ function matches(p: UserProfile, s: Ae5FullState): boolean {
   const { sbx, eq } = s;
   if (p.sbxEnabled !== sbx.enabled || p.eqEnabled !== eq.enabled) return false;
   if (p.eqEnabled && p.eqBandsDb.some((b, i) => Math.round(b) !== Math.round(eq.bandsDb[i]))) return false;
-  if (p.softEq ? !sameEq(p.softEq, s.softEq) : p.builtin && s.softEq.on) return false;
+  if (p.softEq ? !sameEq(p.softEq, s.softEq) : p.builtin && running(s.softEq)) return false;
   if (!p.sbxEnabled) return true;
   const fx: [boolean, number, boolean, number][] = [
     [p.surroundOn, p.surround, sbx.surroundOn, sbx.surround],
@@ -56,11 +56,14 @@ const Arrow = ({ d }: { d: string }) => (
   </svg>
 );
 
-export function TopBar({ slot, onSlot, onCopy }: { slot: number; onSlot: (i: number) => void; onCopy: () => void }) {
-  const { s, profiles, setProfiles, run, bands, recover, recovering, say } = useStudio();
+export function TopBar({ slot, onSlot, onCopy, onFlat }: { slot: number; onSlot: (i: number) => void; onCopy: () => void; onFlat: () => void }) {
+  const { s, profiles, setProfiles, run, recover, recovering, say } = useStudio();
   const [name, setName] = useState("");
   const current = profiles.findIndex((p) => matches(p, s));
-  const apply = (p: UserProfile) => void run(() => api.applyProfile(p));
+  const apply = (p: UserProfile) => {
+    if (p.builtin && s.softEq.thirds) say("Dieses Profil stellt den EQ in der Karte, darum wieder zehn Regler. Deine Kurve mit 30 bleibt gemerkt.");
+    void run(() => api.applyProfile(p));
+  };
   const step = (by: number) => {
     if (!profiles.length) return;
     const from = current < 0 ? (by > 0 ? -1 : 0) : current;
@@ -129,7 +132,7 @@ export function TopBar({ slot, onSlot, onCopy }: { slot: number; onSlot: (i: num
         <span className="gap" />
         <Seg label="Kurve" hideLabel options={["Kurve A", "Kurve B"]} value={slot} onPick={onSlot} title="Zwei Kurven zum Vergleichen, die andere liegt gestrichelt dahinter" />
         <Button onClick={onCopy}>Nach {slot ? "A" : "B"} kopieren</Button>
-        <Button onClick={() => bands(Array(10).fill(0))} title="Alle Bänder auf 0 dB">
+        <Button onClick={onFlat} title="Alle Bänder auf 0 dB">
           Gerade
         </Button>
       </div>

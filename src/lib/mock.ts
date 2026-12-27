@@ -1,11 +1,11 @@
 // Nachgestellte Karte fuer den Browser. Zustaende ueber die Adresse, zum Beispiel
-// ?haengt, ?fremd (Ton laeuft woanders), ?stumm (Front zu), ?stille, ?sbae9, ?helfer, ?ohnedsp, ?uebersteuert,
+// ?haengt, ?fremd (Ton laeuft woanders), ?stumm (Front zu), ?stille, ?sbae9, ?helfer, ?ohnedsp, ?uebersteuert, ?ohneton (kein Programm spielt),
 // ?effekte (Klangeffekte an), ?fein (feiner EQ mit Filtern), ?zuhoch (PipeWire schneller als die Karte), ?festerate (Regel hält die Karte auf 48 kHz)
-import type { Ae5FullState, AudioTelemetry, SignalInfo, UserProfile } from "../types/ae5";
+import type { Ae5FullState, AudioTelemetry, Program, SignalInfo, UserProfile } from "../types/ae5";
 import { withBands, withControl, type ControlKey } from "./controls";
 import { eqAt, TYPICAL_MUSIC_DB } from "./loudness";
 import { BAND_HZ } from "./measurements";
-import { NO_EQ, softAt, type SoftEq } from "./softeq";
+import { NO_EQ, running, softAt, type SoftEq } from "./softeq";
 import { bandX } from "./axis";
 import type { Ae5Api } from "./tauri";
 
@@ -78,7 +78,7 @@ let s: Ae5FullState = {
   keepFrontOpen: false, dspMeter: true,
   softEq: on("fein")
     ? {
-        on: true, preamp: -4.6, crossfeed: 0,
+        ...NO_EQ, on: true, preamp: -4.6,
         filters: [
           { kind: "lowCut", hz: 25, db: 0, q: 0.71, on: true },
           { kind: "lowShelf", hz: 105, db: 4.5, q: 0.7, on: true },
@@ -118,7 +118,17 @@ let profiles: UserProfile[] = [
   { ...base, id: "d", name: "Abends am Schreibtisch", category: "custom", builtin: false, eqBandsDb: [2, 1, 0, 0, 0, 0, 0, 0, -1, -2] },
 ];
 
-const withSoft = (softEq: SoftEq) => ({ softEq, softEqActive: softEq.on });
+let programs: Program[] = on("ohneton")
+  ? []
+  : [
+      { app: "Chromium", name: "Chromium", volume: 64, muted: false, playing: true, profile: null, active: false },
+      { app: "Discord", name: "Discord", volume: 100, muted: false, playing: true, profile: null, active: false },
+      { app: "VRChat.exe", name: "VRChat", volume: 82, muted: false, playing: true, profile: "d", active: true },
+      { app: "Strawberry", name: "Strawberry", volume: 100, muted: false, playing: false, profile: "b", active: false },
+    ];
+const program = async (app: string, p: Partial<Program>) => (programs = programs.map((x) => (x.app === app ? { ...x, ...p } : x)));
+
+const withSoft = (softEq: SoftEq) => ({ softEq, softEqActive: running(softEq) });
 const done = async (n: Ae5FullState) => (s = n);
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let stepCb: (n: number) => void = () => {};
@@ -157,16 +167,20 @@ export const mockApi: Ae5Api = {
   saveProfile: async (p) => (profiles = [...profiles.filter((x) => x.id !== p.id), { ...p, builtin: false }]),
   deleteProfile: async (id) => (profiles = profiles.filter((p) => p.id !== id)),
   applyProfile: (p) =>
-    done({ ...s, ...withSoft(p.softEq ?? (p.builtin ? { ...s.softEq, on: false } : s.softEq)), eq: { ...s.eq, enabled: p.eqEnabled, bandsDb: p.eqBandsDb }, sbx: { ...s.sbx, enabled: p.sbxEnabled, surroundOn: p.surroundOn, surround: p.surround, crystalizerOn: p.crystalizerOn, crystalizer: p.crystalizer, bassOn: p.bassOn, bass: p.bass, smartVolOn: p.smartVolOn, smartVol: p.smartVol, smartVolMode: p.smartVolMode, dialogPlusOn: p.dialogPlusOn, dialogPlus: p.dialogPlus, scoutMode: false } }),
+    done({ ...s, ...withSoft(p.softEq ?? (p.builtin ? { ...s.softEq, on: false, thirds: false, bandsOn: false } : s.softEq)), eq: { ...s.eq, enabled: p.eqEnabled, bandsDb: p.eqBandsDb }, sbx: { ...s.sbx, enabled: p.sbxEnabled, surroundOn: p.surroundOn, surround: p.surround, crystalizerOn: p.crystalizerOn, crystalizer: p.crystalizer, bassOn: p.bassOn, bass: p.bass, smartVolOn: p.smartVolOn, smartVol: p.smartVol, smartVolMode: p.smartVolMode, dialogPlusOn: p.dialogPlusOn, dialogPlus: p.dialogPlus, scoutMode: false } }),
+  listPrograms: async () => programs,
+  setProgramVolume: (app, volume) => program(app, { volume }),
+  setProgramMute: (app, muted) => program(app, { muted }),
+  setProgramProfile: (app, profile) => program(app, { profile, active: false }),
   setSoftEq: (eq) => done({ ...s, ...withSoft(eq) }),
   setSoftEqLogin: (softEqLogin) => done({ ...s, softEqLogin }),
   onlyEq: () =>
     done({
       ...s,
       sbx: { ...s.sbx, enabled: true, surroundOn: false, crystalizerOn: false, bassOn: false, smartVolOn: false, dialogPlusOn: false, scoutMode: false },
-      eq: { ...s.eq, enabled: true },
+      eq: { ...s.eq, enabled: !s.softEq.thirds },
       mic: { ...s.mic, infxEnabled: false, noiseReduction: false, micSvm: false, voiceFocus: false, voiceFx: 0 },
-      softEq: { ...s.softEq, crossfeed: 0 },
+      ...withSoft({ ...s.softEq, crossfeed: 0, bandsOn: s.softEq.thirds }),
     }),
   setTone: async () => {},
   getTech: async () => [

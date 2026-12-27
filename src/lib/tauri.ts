@@ -4,6 +4,7 @@ import type {
   Ae5FullState,
   AudioTelemetry,
   HealthState,
+  Program,
   RgbState,
   RgbZoneConfig,
   TechGroup,
@@ -59,6 +60,11 @@ export const tauriApi = {
     invoke("delete_profile", { id }),
   applyProfile: (profile: UserProfile): Promise<Ae5FullState> =>
     invoke("apply_profile", { profile }),
+
+  listPrograms: (): Promise<Program[]> => invoke("list_programs"),
+  setProgramVolume: (app: string, percent: number): Promise<Program[]> => invoke("set_program_volume", { app, percent }),
+  setProgramMute: (app: string, muted: boolean): Promise<Program[]> => invoke("set_program_mute", { app, muted }),
+  setProgramProfile: (app: string, profile: string | null): Promise<Program[]> => invoke("set_program_profile", { app, profile }),
 
   setSoftEq: (eq: SoftEq): Promise<Ae5FullState> => invoke("set_soft_eq", { eq }),
   setSoftEqLogin: (on: boolean): Promise<Ae5FullState> => invoke("set_soft_eq_login", { on }),

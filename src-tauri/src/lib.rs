@@ -1,11 +1,14 @@
+pub mod actions;
 pub mod audio;
 pub mod encoder;
 pub mod hal;
 pub mod health;
 pub mod profiles;
+pub mod programs;
 pub mod rgb;
 pub mod settings;
 
+use actions::Action;
 use alsa::PollDescriptors;
 use audio::fft_meter::{FftMeterHandle, SCOPE_OPEN};
 use audio::monitor::{self, MicMonitor};
@@ -17,6 +20,7 @@ use hal::alsa_backend::AlsaHal;
 use hal::models::*;
 use health::tech::{tech_info, TechGroup};
 use health::{harden_pcie_chain, inspect_health, is_helper_installed, known_bdf, recover_pcie_card};
+use programs::{Program, ProgramRule};
 use rgb::RgbEngine;
 use settings::{ScoutMemory, SettingsStore, StoredRgb};
 use std::io::Write;
@@ -49,6 +53,10 @@ pub struct AppState {
 }
 
 impl AppState {
+    fn core(&self) -> Core<'_> {
+        Core { hal: &self.hal, settings: &self.settings, soft_eq: &self.soft_eq }
+    }
+
     /// Merkt sich den feinen EQ und setzt ihn in den Ausgang.
     fn use_soft_eq(&self, eq: SoftEq) -> Result<(), String> {
         self.settings.update(|s| s.soft_eq = eq.clone());
@@ -561,7 +569,7 @@ pub const SET_EQ: &str = "--eq-setzen";
 /// Wartet nach dem Anmelden auf den Ausgang der AE-5 und setzt den gespeicherten feinen EQ.
 pub fn set_stored_soft_eq() -> Result<(), String> {
     let eq = SettingsStore::open().get().soft_eq;
-    if !eq.on {
+    if !eq.running() {
         return Ok(());
     }
     let engine = ApplySoftEq::default();
@@ -588,6 +596,8 @@ fn get_tech(state: State<'_, Arc<AppState>>) -> Vec<TechGroup> {
 
 /// Alles aus, was den Ton veraendert, ausser dem EQ. Die Reglerstellungen der Effekte bleiben.
 fn only_eq(state: &AppState) -> anyhow::Result<()> {
+    // Mit 30 Reglern rechnet PipeWire den EQ, der in der Karte bleibt dann aus.
+    let in_card = !state.settings.get().soft_eq.thirds;
     state.settings.update(|s| s.scout = None);
     state.monitor.stop();
     let hal = state.hal.lock().unwrap();
@@ -612,13 +622,14 @@ fn only_eq(state: &AppState) -> anyhow::Result<()> {
     let _ = hal.write_enum(&["VoiceFX Capture Switch", "Voice Morphing Capture Enum"], 0);
     // Ohne den Hauptschalter der Effekte rechnet der DSP auch keinen EQ.
     hal.write_bool(&["Enable OutFX Playback Switch", "SBX Switch"], true)?;
-    hal.write_bool(&["FX: Equalizer Playback Switch", "EQ Switch"], true)
+    hal.write_bool(&["FX: Equalizer Playback Switch", "EQ Switch"], in_card)
 }
 
 #[tauri::command(async)]
 fn only_eq_now(state: State<'_, Arc<AppState>>) -> Result<Ae5FullState, String> {
     only_eq(&state).map_err(|e| e.to_string())?;
-    state.use_soft_eq(SoftEq { crossfeed: 0, ..state.settings.get().soft_eq })?;
+    let eq = state.settings.get().soft_eq;
+    state.use_soft_eq(SoftEq { crossfeed: 0, bands_on: eq.thirds, ..eq }.tidy())?;
     Ok(state.build_fast_state())
 }
 
@@ -911,10 +922,24 @@ fn apply_profile(
     state: State<'_, Arc<AppState>>,
     profile: UserProfile,
 ) -> Result<Ae5FullState, String> {
+    put_profile(state.core(), profile).map_err(|e| e.to_string())?;
+    state.dsp_synced.store(true, Ordering::Relaxed);
+    Ok(state.build_full_state())
+}
+
+/// Was man braucht, um den Klang zu verstellen, mit oder ohne Fenster
+#[derive(Clone, Copy)]
+pub struct Core<'a> {
+    pub hal: &'a Mutex<AlsaHal>,
+    pub settings: &'a SettingsStore,
+    pub soft_eq: &'a ApplySoftEq,
+}
+
+pub fn put_profile(core: Core, profile: UserProfile) -> anyhow::Result<()> {
     // Ein Profil ersetzt den nachgebauten Scout Mode.
-    state.settings.update(|s| s.scout = None);
+    core.settings.update(|s| s.scout = None);
     {
-        let hal = state.hal.lock().unwrap();
+        let hal = core.hal.lock().unwrap();
         if let Some(dm) = profile.direct_mode {
             let _ = hal.write_bool(&["Direct Mode Switch"], dm);
         }
@@ -966,17 +991,47 @@ fn apply_profile(
             let _ = hal.write_enum(&["AE-5: Sound Filter", "DAC Filter"], f as u32);
         }
     }
-    state.dsp_synced.store(true, Ordering::Relaxed);
     // Mitgelieferte Profile sind ohne den feinen EQ gedacht. Die Filter selbst bleiben erhalten.
     let fine = match profile.soft_eq {
         Some(eq) => Some(eq.tidy()),
-        None if profile.builtin => Some(SoftEq { on: false, ..state.settings.get().soft_eq }),
+        None if profile.builtin => Some(core.settings.get().soft_eq.all_off()),
+        // Aeltere eigene Profile stellen nur den EQ in der Karte, die 30 Regler sollen dann nicht dazukommen.
+        None if profile.eq_enabled => Some(SoftEq { thirds: false, bands_on: false, ..core.settings.get().soft_eq }),
         None => None,
     };
     if let Some(eq) = fine {
-        state.use_soft_eq(eq)?;
+        actions::use_soft_eq(core, eq)?;
     }
-    Ok(state.build_full_state())
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn list_programs(state: State<'_, Arc<AppState>>) -> Vec<Program> {
+    programs::list(&state)
+}
+
+#[tauri::command(async)]
+fn set_program_volume(state: State<'_, Arc<AppState>>, app: String, percent: u32) -> Result<Vec<Program>, String> {
+    programs::set_volume(&app, percent).map_err(|e| e.to_string())?;
+    Ok(programs::list(&state))
+}
+
+#[tauri::command(async)]
+fn set_program_mute(state: State<'_, Arc<AppState>>, app: String, muted: bool) -> Result<Vec<Program>, String> {
+    programs::set_mute(&app, muted).map_err(|e| e.to_string())?;
+    Ok(programs::list(&state))
+}
+
+/// Profil, das kommt, sobald das Programm Ton ausgibt. None = Regel loeschen
+#[tauri::command(async)]
+fn set_program_profile(state: State<'_, Arc<AppState>>, app: String, profile: Option<String>) -> Vec<Program> {
+    state.settings.update(|s| {
+        s.programs.retain(|r| r.app != app);
+        if let Some(profile) = profile {
+            s.programs.push(ProgramRule { app, profile });
+        }
+    });
+    programs::list(&state)
 }
 
 fn spawn_background_services(app: AppHandle, state: Arc<AppState>) {
@@ -1085,6 +1140,7 @@ fn spawn_background_services(app: AppHandle, state: Arc<AppState>) {
         thread::spawn(move || {
             let mut last_health = String::new();
             let mut last_seen = String::new();
+            let mut gone = 0;
             loop {
                 thread::sleep(Duration::from_secs(3));
                 if st_w.recovering.load(Ordering::Relaxed) {
@@ -1099,6 +1155,7 @@ fn spawn_background_services(app: AppHandle, state: Arc<AppState>) {
                 }
                 st_w.hold_monitor();
                 st_w.soft_eq.hold(&st_w.settings.get().soft_eq, &known_bdf());
+                programs::follow(&st_w, &mut gone);
                 let card_idx = st_w.hal.lock().unwrap().card.index;
                 let h = inspect_health(card_idx);
                 if h.status != last_health {
@@ -1108,7 +1165,7 @@ fn spawn_background_services(app: AppHandle, state: Arc<AppState>) {
                 let full = st_w.build_fast_state();
                 let seen = serde_json::to_string(&(
                     &full.pipewire, &full.encoder, &full.sbx, &full.eq, &full.output, &full.mic,
-                    &full.jacks, &full.rgb.transport, &full.soft_eq_active,
+                    &full.jacks, &full.rgb.transport, &full.soft_eq_active, &full.soft_eq,
                 ))
                 .unwrap_or_default();
                 if seen != last_seen {
@@ -1154,8 +1211,23 @@ pub fn run() {
     let at_exit = Arc::clone(&app_state);
 
     tauri::Builder::default()
-        // Ein zweiter Start holt das offene Fenster nach vorn.
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        // Ein zweiter Start holt das offene Fenster nach vorn oder bringt einen Befehl mit.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if let Some(Ok(action)) = args.get(1..).and_then(Action::parse) {
+                let app = app.clone();
+                thread::spawn(move || {
+                    let state = app.state::<Arc<AppState>>().inner().clone();
+                    if matches!(action, Action::Output(o) if o as usize != HEADPHONES) {
+                        state.monitor.stop();
+                    }
+                    match action.run(state.core()) {
+                        Ok((icon, text)) => actions::show(icon, &text),
+                        Err(e) => actions::show("dialog-error", &e.to_string()),
+                    }
+                    let _ = app.emit("ae5://state-changed", state.build_fast_state());
+                });
+                return;
+            }
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
                 let _ = w.set_focus();
@@ -1205,6 +1277,10 @@ pub fn run() {
             save_profile,
             delete_profile,
             apply_profile,
+            list_programs,
+            set_program_volume,
+            set_program_mute,
+            set_program_profile,
         ])
         .build(tauri::generate_context!())
         .expect("AE5 Studio startet nicht")

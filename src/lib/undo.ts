@@ -4,15 +4,17 @@ import { useStudio } from "./studio";
 
 interface Step {
   bands: number[];
+  /** EQ in der Karte an: wechselt mit, wenn man zwischen 10 und 30 Reglern springt */
+  on: boolean;
   fine: SoftEq;
 }
 
 /** Strg+Z und Strg+Umschalt+Z fuer beide EQs. Ein Zug zaehlt als ein Schritt. */
 export function useUndo() {
-  const { s, bands, softEq } = useStudio();
+  const { s, bool, bands, softEq } = useStudio();
   const past = useRef<Step[]>([]);
   const at = useRef(-1);
-  const now: Step = { bands: s.eq.bandsDb, fine: s.softEq };
+  const now: Step = { bands: s.eq.bandsDb, on: s.eq.enabled, fine: s.softEq };
   const ref = useRef(now);
   ref.current = now;
   const key = JSON.stringify(now);
@@ -40,8 +42,15 @@ export function useUndo() {
       at.current += by;
       if (step.bands.join() !== ref.current.bands.join()) bands(step.bands);
       if (JSON.stringify(step.fine) !== JSON.stringify(ref.current.fine)) softEq(step.fine);
+      if (step.on !== ref.current.on) bool("eq_enabled", step.on);
     };
+    // Beginnt gleich der naechste Zug, soll der Stand davor nicht verloren gehen.
+    const down = () => keep();
     document.addEventListener("keydown", press);
-    return () => document.removeEventListener("keydown", press);
-  }, [bands, softEq]);
+    document.addEventListener("pointerdown", down, true);
+    return () => {
+      document.removeEventListener("keydown", press);
+      document.removeEventListener("pointerdown", down, true);
+    };
+  }, [bool, bands, softEq]);
 }

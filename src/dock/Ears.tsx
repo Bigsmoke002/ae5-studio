@@ -1,10 +1,10 @@
 import type { Hearing } from "../lib/hearing";
 import { hoursText, verdict, weekShare } from "../lib/loudness";
+import { TEN_NAMES } from "../lib/sliders";
 import { useStudio } from "../lib/studio";
 import { num } from "../lib/text";
 import { NumberField, Seg, Stack, Switch } from "../ui/controls";
 
-const NAMES = ["31 Hz", "62 Hz", "125 Hz", "250 Hz", "500 Hz", "1 kHz", "2 kHz", "4 kHz", "8 kHz", "16 kHz"];
 const PHONES = ["supermix5", "dt700prox", "eigener"] as const;
 const WORD = { ok: "In Ordnung", viel: "An der Grenze", zuviel: "Zu laut" } as const;
 
@@ -53,7 +53,7 @@ export function Ears({ hearing: h }: { hearing: Hearing }) {
           <dd>{at > 0 ? "bei keinem Reglerstand" : at < -99 ? "immer" : `${num(Math.floor(at))} dB am Regler`}</dd>
           <dt>Am lautesten bei</dt>
           <dd>
-            {NAMES[steady.loudest]}, {num(steady.octaves[steady.loudest])} dB(A)
+            {TEN_NAMES[steady.loudest]}, {num(steady.octaves[steady.loudest])} dB(A)
           </dd>
           <dt>Letzte 7 Tage</dt>
           <dd>

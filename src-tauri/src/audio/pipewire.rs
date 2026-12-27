@@ -27,7 +27,8 @@ fn run_ok(bin: &str, args: &[&str], what: &str) -> Result<()> {
 }
 
 fn is_ae5(name: &str, bdf_norm: &str) -> bool {
-    name.contains(bdf_norm) || name.contains("AE5")
+    // Ohne Karte ist die Adresse leer, und die steckt in jedem Namen.
+    (!bdf_norm.is_empty() && name.contains(bdf_norm)) || name.contains("AE5")
 }
 
 fn norm(pci_bdf: &str) -> String {

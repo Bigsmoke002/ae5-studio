@@ -2,11 +2,13 @@ import { useState } from "react";
 import { api } from "../lib/api";
 import { useStudio } from "../lib/studio";
 import { Button, Stack } from "../ui/controls";
+import { Shortcuts } from "../ui/Shortcuts";
 import { HelperHint } from "./HelperHint";
 
 export function Card() {
   const { s, run, say, recover } = useStudio();
   const [report, setReport] = useState<string | null>(null);
+  const [keys, setKeys] = useState(false);
   const h = s.health;
   const awake = h.upstreamBridges.length > 0 && h.upstreamBridges.every((b) => b.powerControl === "on") && h.powerControl === "on";
   return (
@@ -52,6 +54,9 @@ export function Card() {
         <Button disabled={awake || !h.helperInstalled} onClick={() => void run(api.hardenPcie)} title="Stromsparen am Steckplatz abschalten. Der Helfer macht das auch bei jedem Rechnerstart.">
           Steckplatz wach halten
         </Button>
+        <Button onClick={() => setKeys(true)} title="Lautstärke, Stumm, EQ, Ausgang und Profile per Taste, auch ohne offenes Fenster">
+          Tastenkürzel
+        </Button>
       </Stack>
       <Stack>
         <Button onClick={() => void run(api.syncHardwareEq).then((ok) => ok && say("Alle zehn Bänder neu in den DSP geschrieben."))} title="Schreibt jedes Band neu in den DSP. Hilft, wenn Kurve und Klang nicht zusammenpassen.">
@@ -60,6 +65,7 @@ export function Card() {
         <Button onClick={() => void api.exportDiagnostics().then(setReport, (e) => say(String(e)))}>Bericht anzeigen</Button>
       </Stack>
       {!h.helperInstalled && <HelperHint what="Mit dem Helfer bleibt der Steckplatz dauerhaft wach und die LEDs gehen." />}
+      {keys && <Shortcuts onClose={() => setKeys(false)} />}
       {report !== null && (
         <div className="modal" onClick={(e) => e.target === e.currentTarget && setReport(null)}>
           <div role="dialog" aria-label="Bericht">

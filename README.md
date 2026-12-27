@@ -10,12 +10,15 @@ The interface is in German. Developed and tested on one machine: AE-5 Plus, Cach
 
 ## What it does
 
-- 10-band EQ of the card with a live spectrum before and after the DSP, and the measured effect of EQ and sound effects
+- EQ with 10 or 30 sliders and a live spectrum before and after the DSP, plus the measured effect of EQ and sound effects. The 10 run on the card. The 30, three per octave from 25 Hz to 20 kHz in steps of 0.5 dB, run in PipeWire
+- Draw the curve with the mouse, smooth or invert it, paste AutoEq curves, level out the two measured headphones
+- Volume and mute for every program that plays sound, and a profile that comes and goes with a program
+- Commands for keyboard shortcuts, with or without the window open
 - Fine EQ in software: up to 20 filters with free frequency, gain and Q, dragged in the graph, no clicks while you do it. Reads and writes AutoEq and Equalizer APO text. Optional crossfeed
 - Separate volume for left and right, set at the DAC
 - Measuring: LUFS, true peak, dynamics, stereo image, phase, 10-second history, test tones
 - Technical details of the card, driver, PCIe link and PipeWire, live
-- Undo and redo for both EQs with Ctrl+Z and Ctrl+Shift+Z
+- Undo and redo for every EQ change with Ctrl+Z and Ctrl+Shift+Z
 - Surround, Crystalizer, X-Bass, Dialog+, Smart Volume, Scout Mode, virtual 7.1
 - Headphone gain, DAC filter, sample rate up to 96 kHz, buffer, speaker setups from 2.0 to 5.1 with per-channel levels
 - Dolby Digital Live and DTS Connect over the optical output, encoded by FFmpeg
@@ -29,11 +32,25 @@ On first start the app switches off all sound effects and leaves only the EQ on.
 
 The loudness figures are estimates, accurate to about ±5 dB. They are no substitute for a measurement and no medical advice.
 
+![30 sliders, example values](docs/bilder/dreissig.png)
+
 ![Fine EQ, example values](docs/bilder/feiner-eq.png)
 
 ![Loudness per frequency range, example values](docs/bilder/am-ohr.png)
 
 **Untested so far:** Dolby and DTS with a real receiver, sample rates above 48 kHz, hearing yourself with a microphone on the card, the LEDs, and the card restart after a real crash. LED strips need a driver with strip support.
+
+## Keyboard shortcuts
+
+In KDE, add AE5 Studio under "Keyboard", "Shortcuts" and give each action a key. Anywhere else, bind these commands:
+
+| Command | Effect |
+|---|---|
+| `--lauter`, `--leiser` | 2 dB louder, quieter |
+| `--stumm` | mute, unmute |
+| `--eq` | EQ off, on |
+| `--kopfhoerer`, `--lautsprecher` | headphones, speakers |
+| `--profil "Name"` | load a profile, `--profile` lists them all |
 
 ## Install
 
@@ -76,7 +93,7 @@ Only one program at a time can open "What U Hear", and AE5 Studio measures throu
 
 With some NVIDIA drivers WebKitGTK does not draw. Start the app with `WEBKIT_DISABLE_DMABUF_RENDERER=1 ae5-studio`. It works, but the display gets noticeably slower.
 
-The fine EQ needs PipeWire 1.4 or newer.
+The fine EQ and the 30 sliders need PipeWire 1.4 or newer.
 
 ## Development
 

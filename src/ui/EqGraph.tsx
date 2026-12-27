@@ -1,42 +1,25 @@
-import { useRef, useState } from "react";
-import { dotColour, THEMES, ZONES, type Theme } from "../lib/colours";
+import { useEffect, useState } from "react";
+import { THEMES, ZONES, type Theme } from "../lib/colours";
 import type { Fine } from "../lib/fine";
 import type { Hearing } from "../lib/hearing";
-import { shape, type SoftEq } from "../lib/softeq";
+import { eqAt } from "../lib/loudness";
+import { levelled, smoothed, spread, TEN_LABELS, TEN_NAMES, type Sliders } from "../lib/sliders";
+import { formatGraphic, running, shape, type SoftEq } from "../lib/softeq";
 import { CREATIVE_PRESETS, DRIVER_PRESETS, type EqPreset } from "../lib/presets";
 import { useStudio } from "../lib/studio";
 import { num, signed } from "../lib/text";
-import { EQ_LABELS } from "../types/ae5";
 import { Menu, Pick, Seg, Switch } from "./controls";
-import { calm, effectPath, H, points, smooth, W } from "./curve";
-import { useDrag } from "./drag";
 import { EAR_LOW, EAR_TOP, EarView } from "./EarView";
 import { FineView } from "./FineView";
 import { History } from "./History";
+import { PasteCurve } from "./PasteCurve";
 import { Readout } from "./Readout";
+import { SliderView } from "./SliderView";
 import { Spectrum } from "./Spectrum";
 
 export type View = "eq" | "fein" | "ohr" | "verlauf";
 const VIEWS: View[] = ["eq", "fein", "ohr", "verlauf"];
-/** Mitten der zehn Regler auf der Achse */
 const CHECK_HZ = Array.from({ length: 60 }, (_, i) => 25 * 800 ** (i / 59));
-const CENTRE = Array.from({ length: 10 }, (_, i) => (i + 0.5) / 10);
-
-export const NAMES = ["31 Hz", "62 Hz", "125 Hz", "250 Hz", "500 Hz", "1 kHz", "2 kHz", "4 kHz", "8 kHz", "16 kHz"];
-
-function Band({ i, db, range, colour, height, onHover }: { i: number; db: number; range: number; colour: string; height: () => number; onHover: (i: number | null) => void }) {
-  const { band } = useStudio();
-  const drag = useDrag({ value: db, min: -range, max: range, step: 1, travel: height, onChange: (v) => band(i, v), reset: 0 });
-  const y = `${50 - (Math.max(-range, Math.min(range, db)) / range) * 50}%`;
-  return (
-    <div {...drag} className="band" aria-label={`EQ ${NAMES[i]}`} aria-valuetext={`${signed(db)} dB`} onPointerEnter={() => onHover(i)} onPointerLeave={() => onHover(null)} onFocus={() => onHover(i)} onBlur={() => onHover(null)}>
-      <span className="band-dot" style={{ top: y, borderColor: colour }} />
-      <span className="band-text" data-under={db < 0 || undefined} style={{ top: y }}>
-        {signed(db)}
-      </span>
-    </div>
-  );
-}
 
 /** Wie die Bereiche beim Mischen heissen */
 const Zones = () => (
@@ -51,7 +34,8 @@ const Zones = () => (
 
 interface Props {
   hearing: Hearing;
-  ghost: number[];
+  sliders: Sliders;
+  ghost: readonly number[];
   view: View;
   onView: (v: View) => void;
   fine: Fine;
@@ -61,73 +45,83 @@ interface Props {
 
 const boosts = (eq: SoftEq, rate: number) => CHECK_HZ.map((f) => shape(eq, f, rate));
 
-export function EqGraph({ hearing, ghost, view, onView, fine, sel, onSel }: Props) {
-  const { s, bool, int, bands, say } = useStudio();
+export function EqGraph({ hearing, sliders, ghost, view, onView, fine, sel, onSel }: Props) {
+  const { s, int, say } = useStudio();
   const ear = view === "ohr";
   const inFine = view === "fein";
   const [wide, setWide] = useState(false);
   const [hover, setHover] = useState<number | null>(null);
-  const area = useRef<HTMLDivElement>(null);
+  const [drawing, setDrawing] = useState(false);
+  const [paste, setPaste] = useState(false);
   const range = wide ? 24 : 12;
-  const eq = s.eq.bandsDb;
-  const stock = s.backend === "stock_ca0132";
-  const works = s.eq.enabled && (s.sbx.enabled || !stock) && !s.output.directMode;
+  const { values: eq, works, thirds, names } = sliders;
 
   const { settings } = hearing;
-  const colour = s.output.directMode ? "#6fbfe0" : works ? "#f0a94e" : "#7a7c80";
-  const curve = points(eq, range);
+  const colour = s.output.directMode && !thirds ? "#6fbfe0" : works ? "#f0a94e" : "#7a7c80";
   const top = Math.max(...eq);
 
   // Grenze nur zeigen, wo sie im Bild liegt; sonst waere sie ein Strich am Rand.
   const { steady } = hearing;
-  const cut = steady.line.map((v) => Math.max(-range * 1.2, Math.min(range * 1.2, v)));
+  const base = hearing.bands;
+  const line = thirds ? sliders.hz.map((hz, i) => (works ? eq[i] : 0) + eqAt(steady.line.map((v, k) => v - (base?.[k] ?? 0)), hz)) : steady.line;
+  /** Welcher der zehn Bereiche gehoert zu diesem Regler? */
+  const part = (i: number) => (thirds ? Math.floor(i / 3) : i);
   const tooLoud = steady.headroom <= 0;
-  const showLimit = hearing.applies && settings.showLine && (tooLoud || steady.line.some((v) => v < range));
-  const limit = points(cut, range);
-  const over = tooLoud ? eq.map((v, i) => v - steady.line[i]) : [];
+  const showLimit = hearing.applies && settings.showLine && (tooLoud || line.some((v) => v < range));
+  const over = tooLoud ? eq.map((v, i) => v - line[i]) : [];
   const worst = over.length ? over.indexOf(Math.max(...over)) : -1;
 
   // Gemessen ist besser als gerechnet: hinter dem DSP sieht man, ob wirklich abgeschnitten wird.
-  const soft = s.softEqActive && s.softEq.on ? s.softEq.preamp + Math.max(0, ...boosts(s.softEq, fine.rate)) : 0;
-  const guess = (works || soft > 0) && hearing.peakDb + (s.output.pcmVolume - 255) * 0.2 + (works ? Math.max(0, top) : 0) + soft > 0.5;
+  const soft = s.softEqActive && running(s.softEq) ? s.softEq.preamp + Math.max(0, ...boosts(s.softEq, fine.rate)) : 0;
+  const guess = (sliders.inCard || soft > 0) && hearing.peakDb + (s.output.pcmVolume - 255) * 0.2 + (sliders.inCard ? Math.max(0, ...s.eq.bandsDb) : 0) + soft > 0.5;
   const clip = hearing.measured ? hearing.clipped : guess;
+  // Die 30 Regler werden vorher schon gesenkt. Uebersteuert es trotzdem, liegt es nicht an ihnen.
+  const byCurve = works && top > 0 && !(thirds && settings.autoPreamp);
   const lower = () => {
-    if (works && top > 0) {
-      bands(eq.map((b) => Math.max(-24, b - top)));
-      say(`Ganze Kurve um ${top} dB gesenkt. Der Klang bleibt gleich, es wird leiser.`);
+    if (byCurve) {
+      sliders.set(eq.map((b) => b - top));
+      say(`Ganze Kurve um ${num(top, top % 1 ? 1 : 0)} dB gesenkt. Der Klang bleibt gleich, es wird leiser.`);
     } else {
       int("pcm_volume", Math.max(0, s.output.pcmVolume - 15));
       say("Ton vor der Karte um 3 dB gesenkt.");
     }
   };
-  const effect = settings.showEffect && hearing.effect ? effectPath(hearing.effect, range) : "";
   const setPreset = (p: EqPreset, close: () => void) => {
-    bands(p.bands.map((b) => Math.round(b)));
-    if (!s.eq.enabled) bool("eq_enabled", true);
-    if (stock && !s.sbx.enabled) bool("sbx_enabled", true);
+    sliders.take(p.bands);
     close();
   };
+
+  const measured = hearing.phone.id !== "eigener";
+  useEffect(() => {
+    if (!drawing) return;
+    const press = (e: KeyboardEvent) => e.key === "Escape" && setDrawing(false);
+    document.addEventListener("keydown", press);
+    return () => document.removeEventListener("keydown", press);
+  }, [drawing]);
 
   let info = "";
   if (ear) {
     const c = hearing.now;
     if (!hearing.applies) info = "";
     else if (hover !== null)
-      info = `${NAMES[hover]}: ${num(c.octaves[hover])} dB(A), Grenze ${num(steady.caps[hover])}. ${hearing.phone.name}: ${signed(Math.round(hearing.tone[hover]))} dB gegenüber neutral.`;
+      info = `${TEN_NAMES[hover]}: ${num(c.octaves[hover])} dB(A), Grenze ${num(steady.caps[hover])}. ${hearing.phone.name}: ${signed(Math.round(hearing.tone[hover]))} dB gegenüber neutral.`;
     else info = `Zusammen ${num(c.total)} dB(A), ${!hearing.playing ? "bei typischer Musik" : hearing.measured ? "gemessen nach den Effekten" : "ohne die Effekte gerechnet"}. Rot gestrichelt: Grenze`;
   } else if (hover !== null && hearing.applies) {
-    const room = steady.line[hover] - eq[hover];
-    info = `${NAMES[hover]}: ${num(steady.octaves[hover])} dB(A). ${
+    const room = line[hover] - eq[hover];
+    const loud = `${num(steady.octaves[part(hover)])} dB(A)`;
+    info = `${names[hover]}: ${thirds ? `${signed(eq[hover])} dB. Bereich um ${TEN_NAMES[part(hover)]}: ${loud}` : loud}. ${
       tooLoud ? (over[hover] >= 0.5 ? `Hier ${num(over[hover])} dB weniger.` : "Hier passt es.") : room > 24 ? "Viel Luft nach oben." : `Darf noch ${num(room)} dB höher.`
     }`;
-  } else if (showLimit) info = tooLoud ? `Zu laut, am meisten bei ${NAMES[worst]}` : `Rote Linie: ab hier zu laut (${settings.limitDb} dB(A))`;
+  } else if (hover !== null && thirds) info = `${names[hover]}: ${signed(eq[hover])} dB`;
+  else if (drawing && view === "eq") info = "Mit gedrückter Maustaste über das Bild ziehen. Strg+Z nimmt den Strich zurück.";
+  else if (showLimit) info = tooLoud ? `Zu laut, am meisten bei ${names[worst]}` : `Rote Linie: ab hier zu laut (${settings.limitDb} dB(A))`;
 
   if (view === "fein") {
     const f = sel === null ? null : fine.eq.filters[sel];
     info = f
       ? "Ziehen: Frequenz und Stärke. Mausrad: Breite. Entf löscht."
       : tooLoud && hearing.applies
-        ? `Zu laut, am meisten bei ${NAMES[worst]}`
+        ? `Zu laut, am meisten bei ${names[worst]}`
         : "Doppelklick ins Bild setzt einen Filter.";
   } else if (view === "verlauf") info = "Oben ist jetzt, unten vor zehn Sekunden";
 
@@ -141,28 +135,13 @@ export function EqGraph({ hearing, ghost, view, onView, fine, sel, onSel }: Prop
         </div>
       )}
       {(view === "eq" || inFine) && (
-        <div className="graph-area" ref={area}>
+        <div className="graph-area">
           <Spectrum theme={settings.theme} before={settings.showBefore} peaks={settings.showPeaks} />
           <Zones />
           {inFine ? (
             <FineView hearing={hearing} fine={fine} sel={sel} onSel={onSel} range={range} />
           ) : (
-            <>
-              <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
-                <path className="grid" d="M50 0V500M150 0V500M250 0V500M350 0V500M450 0V500M550 0V500M650 0V500M750 0V500M850 0V500M950 0V500M0 62H1000M0 125H1000M0 187H1000M0 312H1000M0 375H1000M0 437H1000" />
-                <path className="zero" d="M0 250H1000" />
-                <path className="ghost" d={smooth(points(ghost, range))} />
-                {showLimit && tooLoud && <path className="over" d={`${smooth(curve)} ${calm([...limit].reverse(), "L")}Z`} />}
-                <path d={smooth(curve)} className="curve" stroke={colour} />
-                {effect && <path className="effect" d={effect} />}
-                {showLimit && <path className="limit" d={calm(limit)} />}
-              </svg>
-              <div className="bands">
-                {eq.map((db, i) => (
-                  <Band key={i} i={i} db={db} range={range} colour={works ? dotColour(settings.theme, CENTRE[i]) : colour} height={() => area.current?.clientHeight ?? 400} onHover={setHover} />
-                ))}
-              </div>
-            </>
+            <SliderView hearing={hearing} fine={fine} sliders={sliders} ghost={ghost} range={range} colour={colour} drawing={drawing} limit={showLimit ? line : null} tooLoud={tooLoud} onHover={setHover} />
           )}
           <Readout />
         </div>
@@ -178,10 +157,13 @@ export function EqGraph({ hearing, ghost, view, onView, fine, sel, onSel }: Prop
             </button>
           )}
           {view === "eq" && (
-            <button className="switch" aria-pressed={works} onClick={() => (works ? bool("eq_enabled", false) : (bool("eq_enabled", true), stock && bool("sbx_enabled", true)))} disabled={s.output.directMode}>
+            <button className="switch" aria-pressed={works} onClick={() => sliders.turn(!works)} disabled={s.output.directMode && !thirds}>
               <i className="pill" />
               <span>EQ an</span>
             </button>
+          )}
+          {view === "eq" && (
+            <Seg label="Anzahl der Regler" hideLabel options={["10", "30"]} value={thirds ? 1 : 0} onPick={(i) => sliders.mode(i === 1)} title="10 Regler rechnet die Karte selbst. 30 Regler, drei je Oktave, rechnet PipeWire davor. Jede Seite merkt sich ihre Kurve." />
           )}
           {(view === "eq" || inFine) && (
             <button className="btn" onClick={() => setWide(!wide)} title="Bereich der Skala">
@@ -209,6 +191,44 @@ export function EqGraph({ hearing, ghost, view, onView, fine, sel, onSel }: Prop
               )}
             </Menu>
           )}
+          {view === "eq" && (
+            <Menu label="Kurve">
+              {(close) => {
+                const pick = (text: string, title: string | undefined, act: () => void) => (
+                  <button className="item" title={title} onClick={() => (act(), close())}>
+                    {text}
+                  </button>
+                );
+                return (
+                  <div className="menu-list">
+                    {pick("Glätten", "Gleicht jeden Regler etwas an seine Nachbarn an", () => sliders.set(smoothed(eq)))}
+                    {pick("Halb so stark", undefined, () => sliders.set(eq.map((v) => v / 2)))}
+                    {pick("Umkehren", "Aus Anheben wird Absenken und umgekehrt", () => sliders.set(eq.map((v) => -v)))}
+                    {thirds && (
+                      <>
+                        {pick("Kurve der zehn Regler nehmen", undefined, () => sliders.take30(spread(s.eq.bandsDb)))}
+                        {measured && (
+                          <>
+                            <h3>{hearing.phone.name} ausgleichen</h3>
+                            {pick("Neutral", "Aus drei veröffentlichten Messungen gerechnet. Den Kopfhörer wählst du unter „Gehör“.", () => sliders.take30(levelled(hearing.phone, 0)))}
+                            {pick("Neutral mit mehr Bass", "Wie „Neutral“, dazu bis zu 5 dB mehr unter 100 Hz", () => sliders.take30(levelled(hearing.phone, 5)))}
+                          </>
+                        )}
+                        <h3>Als Text</h3>
+                        {pick("Einfügen …", "Kurven von AutoEq oder Equalizer APO", () => setPaste(true))}
+                        {pick("Kopieren", undefined, () => void navigator.clipboard.writeText(formatGraphic(eq)).then(() => say("Kurve als Text kopiert."), () => say("Kopieren ging nicht.")))}
+                      </>
+                    )}
+                  </div>
+                );
+              }}
+            </Menu>
+          )}
+          {view === "eq" && (
+            <button className="btn" aria-pressed={drawing} onClick={() => setDrawing(!drawing)} title="Die Kurve mit der Maus malen, statt jeden Regler einzeln zu ziehen">
+              Zeichnen
+            </button>
+          )}
           {!ear && (
             <Menu label="Anzeige">
               {() => (
@@ -224,7 +244,7 @@ export function EqGraph({ hearing, ghost, view, onView, fine, sel, onSel }: Prop
                         <i className="swatch" data-line={inFine ? "fine" : "curve"} /> {inFine ? "alle Filter zusammen" : "EQ, eingestellt"}
                       </p>
                       <p>
-                        <i className="swatch" data-line="ghost" /> {inFine ? "der EQ in der Karte" : "die andere Kurve"}
+                        <i className="swatch" data-line="ghost" /> {inFine ? "der EQ mit den Reglern" : "die andere Kurve"}
                       </p>
                     </>
                   )}
@@ -232,17 +252,17 @@ export function EqGraph({ hearing, ghost, view, onView, fine, sel, onSel }: Prop
               )}
             </Menu>
           )}
-          {clip && (
-            <button className="btn btn-warn" onClick={lower}>
-              Übersteuert{hearing.measured ? "" : " wohl"}, {works && top > 0 ? `EQ um ${top} dB senken` : "3 dB leiser machen"}
-            </button>
-          )}
         </div>
+        {clip && (
+          <button className="btn btn-warn graph-clip" onClick={lower}>
+            Übersteuert{hearing.measured ? "" : " wohl"}, {byCurve ? `EQ um ${num(top, top % 1 ? 1 : 0)} dB senken` : "3 dB leiser machen"}
+          </button>
+        )}
         <div className="graph-info">{info}</div>
       </div>
 
-      <div className="graph-hz">
-        {EQ_LABELS.map((f) => (
+      <div className="graph-hz" data-many={(view === "eq" && thirds) || undefined} style={{ gridTemplateColumns: `repeat(${view === "eq" ? eq.length : 10}, minmax(0, 1fr))` }}>
+        {(view === "eq" ? sliders.labels : TEN_LABELS).map((f) => (
           <span key={f}>{f}</span>
         ))}
       </div>
@@ -269,6 +289,7 @@ export function EqGraph({ hearing, ghost, view, onView, fine, sel, onSel }: Prop
           </>
         )}
       </div>
+      {paste && <PasteCurve into="sliders" fine={fine} sliders={sliders} onClose={() => setPaste(false)} />}
     </main>
   );
 }
