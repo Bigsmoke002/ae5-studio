@@ -9,6 +9,7 @@
 use crate::audio::pipewire::{ae5_node, tool};
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
+use std::process::{Child, Stdio};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -118,6 +119,15 @@ impl SoftEq {
         let own = self.filters.iter().filter(|f| self.on && f.on);
         // Immer alle 30, auch die auf 0 dB: so bleibt der Aufbau gleich, wenn man an einem zieht.
         own.chain(self.band_filters.iter().filter(|_| self.bands_on))
+    }
+
+    /// Nur fuer Stereo: bei Mehrkanal gaebe es kein "anderes Ohr".
+    fn crossfeed_for(&self, channels: usize) -> u8 {
+        if self.on && channels == 2 {
+            self.crossfeed
+        } else {
+            0
+        }
     }
 
     fn has_filters(&self) -> bool {
@@ -252,6 +262,15 @@ struct Applied {
     faded: Option<Instant>,
 }
 
+impl Applied {
+    /// Steckt genau dieser EQ schon im Ausgang?
+    fn has(&self, eq: &SoftEq, channels: usize) -> bool {
+        self.shape == eq.shape()
+            && self.crossfeed == eq.crossfeed_for(channels)
+            && (self.shape.is_empty() || self.chain.is_some_and(|c| self.values[at(c)] == eq.values(c)))
+    }
+}
+
 #[derive(Default)]
 pub struct ApplySoftEq {
     now: Mutex<Applied>,
@@ -308,29 +327,70 @@ fn quoted(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
+/// Haelt den Ausgang mit Stille wach. Schlaeft er, nimmt PipeWire zwar den Aufbau an, aber keine
+/// Werte: nach dem Aufwachen liefe der Ton dann am EQ vorbei. Einmal gesetzt, uebersteht er den Schlaf.
+struct Awake(Child);
+
+impl Awake {
+    fn new(pci_bdf: &str, sink: &str) -> Result<Self> {
+        let silence = tool("pacat")
+            .args(["--playback", "--raw", "--format=s16le", "--rate=48000", "--channels=2", "--latency-msec=40"])
+            .args(["--client-name=AE5 Studio", "--stream-name=Stille", "-d", sink, "/dev/zero"])
+            .stderr(Stdio::null())
+            .spawn()?;
+        let awake = Self(silence);
+        for _ in 0..40 {
+            if ae5_node(pci_bdf).is_some_and(|n| n.running) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        Ok(awake)
+    }
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        // Erst fertig ueberblenden lassen.
+        thread::sleep(FADED);
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 impl ApplySoftEq {
     /// Setzt den EQ in den Ausgang der AE-5. false = der Ausgang ist gerade nicht da.
     pub fn apply(&self, eq: &SoftEq, pci_bdf: &str) -> Result<bool> {
-        let Some((node, serial, channels)) = ae5_node(pci_bdf) else {
+        let Some(sink) = ae5_node(pci_bdf) else {
             self.now.lock().unwrap().node = 0;
             return Ok(false);
         };
-        {
+        let settled = {
             let mut now = self.now.lock().unwrap();
-            if now.serial != serial {
+            if now.serial != sink.serial {
                 now.node = 0;
-                now.serial = serial;
+                now.serial = sink.serial;
             }
-        }
-        self.apply_to(eq, node, channels).map(|_| true)
+            now.node == sink.id && now.has(eq, sink.channels)
+        };
+        let _awake = if sink.running || settled { None } else { Some(Awake::new(pci_bdf, &sink.name)?) };
+        self.apply_to(eq, sink.id, sink.channels).map(|_| true)
     }
 
     pub fn apply_to(&self, eq: &SoftEq, node: u32, channels: usize) -> Result<()> {
         let mut now = self.now.lock().unwrap();
         if now.node != node {
-            *now = Applied { node, serial: std::mem::take(&mut now.serial), ..Default::default() };
-            // Steckt noch ein EQ vom letzten Mal im Ausgang, soll es beim Umbau nicht kurz lauter werden.
-            now.pre = if has_graph(node) { eq.pre().min(1.0) } else { 1.0 };
+            *now = Applied { node, serial: std::mem::take(&mut now.serial), pre: 1.0, ..Default::default() };
+            // Vielleicht steckt noch ein EQ vom letzten Mal im Ausgang.
+            let (filters, crossfeed) = leftovers(node)?;
+            if filters {
+                now.shape = "vom letzten Mal".into();
+                // Beim Umbau soll es nicht kurz lauter werden.
+                now.pre = eq.pre().min(1.0);
+            }
+            if crossfeed {
+                now.crossfeed = u8::MAX;
+            }
         }
         let shape = eq.shape();
         if shape != now.shape {
@@ -338,7 +398,12 @@ impl ApplySoftEq {
             if !now.shape.is_empty() {
                 let through = if shape.is_empty() { 1.0 } else { now.pre };
                 set_values(node, &[("d:Mult".into(), through), ("weg:Mult".into(), -through)])?;
-                fade(node, now.chain, None)?;
+                if now.chain.is_some() {
+                    fade(node, now.chain, None)?;
+                } else {
+                    // Welche Kette vom letzten Mal zu hoeren ist, weiss hier niemand.
+                    set_values(node, &[("ag:Add".into(), 0.0), ("bg:Add".into(), 0.0)])?;
+                }
                 thread::sleep(FADED);
                 now.chain = None;
                 now.pre = through;
@@ -380,8 +445,7 @@ impl ApplySoftEq {
                 now.pre = eq.pre();
             }
         }
-        // Nur fuer Stereo: bei Mehrkanal gaebe es kein "anderes Ohr".
-        let crossfeed = if eq.on && channels == 2 { eq.crossfeed } else { 0 };
+        let crossfeed = eq.crossfeed_for(channels);
         if crossfeed != now.crossfeed {
             let g = if crossfeed == 0 { String::new() } else { eq.crossfeed_graph() };
             set_params(node, &[("audioconvert.filter-graph.1".into(), quoted(&g))])?;
@@ -406,11 +470,23 @@ impl ApplySoftEq {
     }
 }
 
+fn props(node: u32) -> String {
+    tool("pw-cli").args(["e", &node.to_string(), "Props"]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+}
+
 fn has_graph(node: u32) -> bool {
-    tool("pw-cli")
-        .args(["e", &node.to_string(), "Props"])
-        .output()
-        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("\"avor:Mult\""))
+    props(node).contains("\"avor:Mult\"")
+}
+
+/// Stecken im Ausgang schon Filter, steckt schon Crossfeed drin?
+///
+/// Hat der Ausgang einmal geschlafen, rechnen die Filter weiter, PipeWire nennt ihre Werte aber
+/// erst wieder, nachdem man einen gesetzt hat. Diese beiden stehen immer genau so.
+fn leftovers(node: u32) -> Result<(bool, bool)> {
+    set_values(node, &[("d:Add".into(), 0.0), ("ltief:Q".into(), 0.5)])?;
+    thread::sleep(Duration::from_millis(50));
+    let p = props(node);
+    Ok((p.contains("\"avor:Mult\""), p.contains("\"ltief:Freq\"")))
 }
 
 #[cfg(test)]
@@ -461,6 +537,22 @@ mod tests {
             eprintln!("GESETZT");
             std::io::stdin().read_line(&mut String::new()).unwrap();
         }
+    }
+
+    #[test]
+    fn a_sleeping_output_is_only_woken_for_something_new() {
+        let eq = thirty(3.0);
+        let mut now = Applied { shape: eq.shape(), chain: Some('b'), ..Default::default() };
+        now.values[1] = eq.values('b');
+        assert!(now.has(&eq, 2));
+        assert!(!now.has(&thirty(4.0), 2));
+        assert!(!now.has(&eq.clone().all_off(), 2));
+        assert!(Applied::default().has(&eq.all_off(), 2));
+        let crossfeed = SoftEq { on: true, crossfeed: 2, ..Default::default() };
+        assert!(!Applied::default().has(&crossfeed, 2));
+        assert!(Applied::default().has(&crossfeed, 6));
+        // Reste vom letzten Mal sind nie das, was jetzt gelten soll.
+        assert!(!Applied { shape: "vom letzten Mal".into(), ..Default::default() }.has(&SoftEq::default(), 2));
     }
 
     fn thirty(db: f32) -> SoftEq {

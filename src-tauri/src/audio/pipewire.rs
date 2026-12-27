@@ -67,15 +67,29 @@ pub fn find_ae5_sink(pci_bdf: &str) -> Option<(String, Vec<String>)> {
     })
 }
 
-/// Nummer des Ausgangs in PipeWire, seine laufende Nummer (die Nummer allein wird wiederverwendet)
-/// und wie viele Kanaele er hat
-pub fn ae5_node(pci_bdf: &str) -> Option<(u32, String, usize)> {
+/// Der Ausgang der AE-5, wie PipeWire ihn gerade fuehrt
+pub struct Ae5Node {
+    pub id: u32,
+    /// laufende Nummer, denn `id` wird wiederverwendet
+    pub serial: String,
+    pub channels: usize,
+    pub name: String,
+    /// false = er schlaeft oder ist kurz davor
+    pub running: bool,
+}
+
+pub fn ae5_node(pci_bdf: &str) -> Option<Ae5Node> {
     let bdf = norm(pci_bdf);
     let sinks = list_sinks();
     let s = sinks.iter().find(|s| is_ae5(&text(s, "name"), &bdf))?;
     let props = s.get("properties")?;
-    let id = text(props, "object.id").parse().ok()?;
-    Some((id, text(props, "object.serial"), text(s, "channel_map").split(',').count()))
+    Some(Ae5Node {
+        id: text(props, "object.id").parse().ok()?,
+        serial: text(props, "object.serial"),
+        channels: text(s, "channel_map").split(',').count(),
+        name: text(s, "name"),
+        running: text(s, "state") == "RUNNING",
+    })
 }
 
 /// Karten-Block aus `pactl list cards`

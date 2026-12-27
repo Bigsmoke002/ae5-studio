@@ -8,6 +8,7 @@ Der Weg des Tons: Programme → **feiner EQ und 30 Regler (PipeWire)** → PCM-R
 - „Vorher leiser, automatisch“ senkt den Ton vor den Filtern um die höchste Anhebung der Kurve. So hebt der feine EQ keine Frequenz über den ursprünglichen Pegel.
 - Crossfeed legt Tiefen und Mitten leicht aufs andere Ohr. Was drüben dazukommt, wird hier abgezogen, ein Ton in der Mitte bleibt unverändert. Nur bei Stereo.
 - PipeWire vergisst den EQ, wenn der Ausgang neu angelegt wird. Solange die App läuft, setzt sie ihn dann wieder ein. „Nach dem Anmelden setzen“ legt `~/.config/autostart/ae5-studio-eq.desktop` an, das ruft einmal `ae5-studio --eq-setzen` auf.
+- Spielt nichts, schläft der Ausgang nach ein paar Sekunden. Einen neuen Aufbau nimmt PipeWire dann an, die Werte aber nicht, und der Ton liefe später am EQ vorbei. Darum hält die App den Ausgang beim Setzen kurz mit Stille wach. Einmal gesetzt, übersteht der EQ den Schlaf.
 - Braucht PipeWire 1.4 oder neuer. Getestet mit 1.6.12.
 
 ## 30 Regler
