@@ -1,4 +1,7 @@
+pub mod delay;
 pub mod fft_meter;
+pub mod listen;
+pub mod loopback;
 pub mod monitor;
 pub mod pipewire;
 pub mod signal;

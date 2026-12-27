@@ -9,7 +9,7 @@ Terminal=false
 Categories=AudioVideo;Audio;Mixer;
 Keywords=Sound Blaster;AE-5;Equalizer;Dolby;DTS;Lautstärke;
 StartupWMClass=ae5-studio
-Actions=Lauter;Leiser;Stumm;Eq;Kopfhoerer;Lautsprecher;
+Actions=Lauter;Leiser;Stumm;Eq;Kopfhoerer;Lautsprecher;Mithoeren;
 
 [Desktop Action Lauter]
 Name=Louder
@@ -46,3 +46,9 @@ Name=Switch to speakers
 Name[de]=Lautsprecher
 Exec=ae5-studio --lautsprecher
 Icon=audio-speakers
+
+[Desktop Action Mithoeren]
+Name=Hear myself on or off
+Name[de]=Mich selbst hören, wieder aus
+Exec=ae5-studio --mithoeren
+Icon=audio-input-microphone

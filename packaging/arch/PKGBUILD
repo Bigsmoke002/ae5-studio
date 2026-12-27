@@ -1,6 +1,6 @@
 # Maintainer: Bigsmoke002 <https://github.com/Bigsmoke002>
 pkgname=ae5-studio
-pkgver=1.3.1
+pkgver=1.4.0
 pkgrel=1
 pkgdesc="Control panel for the Creative Sound BlasterX AE-5 / AE-5 Plus"
 arch=('x86_64')
@@ -30,7 +30,7 @@ check() {
   cd "$pkgname"
   bun test ./src/
   python3 -I system/test_helper.py
-  CARGO_TARGET_DIR="$PWD/src-tauri/target" cargo test --release --locked --lib --manifest-path src-tauri/Cargo.toml
+  CARGO_TARGET_DIR="$PWD/src-tauri/target" cargo test --release --locked --workspace --lib --manifest-path src-tauri/Cargo.toml
 }
 
 package() {

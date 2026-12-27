@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Ae5FullState, RgbZoneConfig, UserProfile } from "../types/ae5";
+import type { Ae5FullState, ListenSettings, RgbZoneConfig, UserProfile } from "../types/ae5";
 import { api } from "./api";
 import { withBands, withControl, type ControlKey } from "./controls";
 import { running, type SoftEq } from "./softeq";
@@ -21,6 +21,7 @@ export interface Studio {
   band: (i: number, db: number) => void;
   bands: (db: number[]) => void;
   softEq: (eq: SoftEq) => void;
+  listen: (l: ListenSettings) => void;
   rgb: (master: boolean, internal: RgbZoneConfig, external: RgbZoneConfig) => void;
   /** Alles, was nicht beim Ziehen passiert: laeuft einzeln und meldet Fehler. */
   run: (call: Call) => Promise<boolean>;
@@ -147,6 +148,7 @@ export function StudioProvider({ children, loading }: { children: ReactNode; loa
         send("bands", () => api.setAllEqBands(db), (o) => withBands(o, db));
       },
       softEq: (eq: SoftEq) => send("softeq", () => api.setSoftEq(eq), (o) => ({ ...o, softEq: eq, softEqActive: running(eq) })),
+      listen: (l: ListenSettings) => send("listen", () => api.setListen(l), (o) => ({ ...o, listen: { ...o.listen, ...l } })),
       rgb: (masterEnabled: boolean, internal: RgbZoneConfig, external: RgbZoneConfig) =>
         send(
           "rgb",

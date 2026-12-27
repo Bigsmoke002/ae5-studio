@@ -48,6 +48,10 @@ let s: Ae5FullState = {
     voiceFxOptions: ["Neutral", "Female2Male", "Male2Female", "ScrappyKid", "Elderly", "Orc", "Elf", "Dwarf", "AlienBrute", "Robot", "Marine", "Emo", "DeepVoice", "Munchkin"],
     micMonitor: false, whatUHearVolume: 90, whatUHearOn: true,
   },
+  listen: {
+    on: false, way: "usb", source: on("ohnemic") ? "" : "fox", db: 0, buffer: 128, denoise: false, strength: 2, hasFilter: !on("ohnefilter"), delayMs: null, measuredMs: null,
+    mics: on("ohnemic") ? [] : [{ name: "fox", text: "FOX", muted: on("micstumm") }, { name: "c920", text: "HD Pro Webcam C920", muted: false }],
+  },
   pipewire: {
     cardName: "alsa_card.pci-0000_09_00.0", activeProfile: "output:analog-stereo+input:analog-stereo",
     profiles: [
@@ -172,6 +176,12 @@ export const mockApi: Ae5Api = {
   setProgramVolume: (app, volume) => program(app, { volume }),
   setProgramMute: (app, muted) => program(app, { muted }),
   setProgramProfile: (app, profile) => program(app, { profile, active: false }),
+  setListen: (l) => done({ ...s, listen: { ...s.listen, ...l, on: s.listen.on && l.way === s.listen.way, delayMs: s.listen.on && l.way === "usb" ? l.buffer / 24 + 1.5 : null, measuredMs: null } }),
+  measureListen: async () => {
+    await wait(300);
+    if (!s.listen.on) throw "Zum Messen muss das USB-Mikrofon mitlaufen.";
+    return done({ ...s, listen: { ...s.listen, measuredMs: 8.94 } });
+  },
   setSoftEq: (eq) => done({ ...s, ...withSoft(eq) }),
   setSoftEqLogin: (softEqLogin) => done({ ...s, softEqLogin }),
   onlyEq: () =>
@@ -205,7 +215,7 @@ export const mockApi: Ae5Api = {
         peakL: level, peakR: level * 0.96, rmsL: level * 0.4, rmsR: level * 0.4, clipL: false, clipR: false,
         bandsDb: TYPICAL_MUSIC_DB.map((d) => (quiet ? -120 : d + Math.sin(t) * 0.8)),
         fromAe5: !on("fremd"), sourceLabel: "AE-5", active: !on("haengt"),
-        dsp: null, dspBlocked: on("ohnedsp"), signal: signal(level, level * 0.96, t), scope: quiet ? [] : scope(t),
+        dsp: null, dspBlocked: on("ohnedsp"), listen: s.listen.on ? (on("zulaut") ? 0.5 : 0.08 + 0.06 * Math.sin(t * 5)) : null, signal: signal(level, level * 0.96, t), scope: quiet ? [] : scope(t),
       };
       if (s.dspMeter && !on("ohnedsp") && !on("haengt")) {
         // ungefaehr das, was an der echten Karte gemessen wurde

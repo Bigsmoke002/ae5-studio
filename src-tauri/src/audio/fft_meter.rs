@@ -311,6 +311,7 @@ fn idle(label: &str) -> AudioTelemetry {
         scope: Vec::new(),
         dsp: None,
         dsp_blocked: false,
+        listen: None,
     }
 }
 
@@ -394,6 +395,7 @@ impl FftMeterHandle {
                                 scope: lv.scope.clone(),
                                 dsp: None,
                                 dsp_blocked: false,
+                                listen: None,
                             };
                             // Hat sich die Ausgabe geaendert?
                             if checked.elapsed() > Duration::from_secs(4) {

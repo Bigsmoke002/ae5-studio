@@ -1,11 +1,14 @@
 [package]
 name = "ae5-studio"
-version = "1.3.1"
+version = "1.4.0"
 description = "Control panel for the Creative Sound BlasterX AE-5 / AE-5 Plus on Linux"
 authors = ["Bigsmoke002"]
 license = "GPL-2.0-or-later"
 repository = "https://github.com/Bigsmoke002/ae5-studio"
 edition = "2021"
+
+[workspace]
+members = ["filter"]
 
 [lib]
 name = "ae5_studio_lib"

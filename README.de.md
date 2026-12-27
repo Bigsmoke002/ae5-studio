@@ -47,19 +47,20 @@ ae5-studio --lauter          ae5-studio --leiser
 ae5-studio --stumm           ae5-studio --eq
 ae5-studio --kopfhoerer      ae5-studio --lautsprecher
 ae5-studio --profil "Name"   ae5-studio --profile
+ae5-studio --mithoeren       (nur mit offener App)
 ```
 
 ## Gut zu wissen
 
 Beim ersten Start schaltet die App alle Klangeffekte aus, nur der EQ bleibt an. Der Knopf „Nur EQ“ macht das jederzeit wieder.
 
-„Mich selbst hören“ mischt das Mikrofon im Chip der Karte auf den Kopfhörer, ohne Umweg über den Rechner. Das geht nur mit einem Mikrofon am Eingang der AE-5, nicht mit einem USB-Mikrofon, und nicht über Lautsprecher, weil es dort pfeifen würde.
+„Mich selbst hören“ geht mit einem USB-Mikrofon, mit einem Kabel vom Mikrofon in die Karte und mit einem Mikrofon an der AE-5. Nur mit Kopfhörern, weil es über Lautsprecher pfeifen würde. Für USB-Mikrofone gibt es eine Rauschunterdrückung ohne zusätzliche Verzögerung. Wie das alles geht: [Mich selbst hören](docs/mithoeren.md).
 
 Grau und mit „Nur mit SbAe9-Drv“ beschriftet ist, was der Kernel-Treiber nicht kann.
 
 Die Lautheit ist eine Schätzung auf etwa ±5 dB. Sie ersetzt keine Messung und keinen ärztlichen Rat.
 
-**Noch ungetestet:** Dolby und DTS an einem echten Receiver, Abtastraten über 48 kHz, „Mich selbst hören“ mit einem Mikrofon an der Karte, die LEDs und der Neustart nach einem echten Absturz. LED-Streifen brauchen einen Treiber, der sie unterstützt.
+**Noch ungetestet:** Dolby und DTS an einem echten Receiver, Abtastraten über 48 kHz, „Mich selbst hören“ mit Kabel oder mit einem Mikrofon an der Karte, die LEDs und der Neustart nach einem echten Absturz. LED-Streifen brauchen einen Treiber, der sie unterstützt.
 
 „Feiner EQ“ und „Am Ohr“ mit Beispielwerten:
 
@@ -116,10 +117,10 @@ Der feine EQ und die 30 Regler brauchen PipeWire 1.4 oder neuer.
 bun run dev                                     # Oberfläche mit erfundenen Werten, ohne Karte
 bun test ./src/
 python3 -I system/test_helper.py                 # Helfer, ohne Karte und ohne Root
-cd src-tauri && cargo test --lib                # mit AE-5 zusätzlich: -- --include-ignored
+cd src-tauri && cargo test --workspace --lib                # mit AE-5 zusätzlich: -- --include-ignored
 ```
 
-Mehr: [Innenleben der Karte](docs/ae5-innenleben.md), [der feine EQ](docs/feiner-eq.md), [wie die Lautheit geschätzt wird](docs/lautheit.md)
+Mehr: [Innenleben der Karte](docs/ae5-innenleben.md), [der feine EQ](docs/feiner-eq.md), [sich selbst hören](docs/mithoeren.md), [wie die Lautheit geschätzt wird](docs/lautheit.md)
 
 ## Quellen und Lizenz
 

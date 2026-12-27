@@ -11,7 +11,8 @@ pub mod settings;
 use actions::Action;
 use alsa::PollDescriptors;
 use audio::fft_meter::{FftMeterHandle, SCOPE_OPEN};
-use audio::monitor::{self, MicMonitor};
+use audio::listen::{pick_mic, ListenSettings, ListenState, Listening, Way};
+use audio::monitor;
 use audio::pipewire;
 use audio::soft_eq::{ApplySoftEq, SoftEq};
 use audio::tone::{TonePlayer, ToneSettings};
@@ -49,7 +50,7 @@ pub struct AppState {
     pub light_open: AtomicBool,
     pub soft_eq: ApplySoftEq,
     pub tone: TonePlayer,
-    pub monitor: MicMonitor,
+    pub listen: Listening,
 }
 
 impl AppState {
@@ -96,7 +97,7 @@ impl AppState {
             sbx.scout_mode = stored.scout.is_some();
             // Mithoeren kann der DSP, der Kernel-Treiber bietet es nur nicht an.
             caps.mic_monitor = helper_ok && monitor::helper_knows();
-            mic.mic_monitor = self.monitor.is_on();
+            mic.mic_monitor = self.listen.is_on();
         }
 
         let health_state = {
@@ -117,6 +118,19 @@ impl AppState {
             cp.1.clone()
         };
         pw_state.card_rate = pipewire::card_rate(card.index);
+        let listen = ListenState {
+            on: self.listen.is_on() || mic.mic_monitor,
+            way: chosen_way(&stored.listen, !pw_state.mics.is_empty()),
+            source: pick_mic(&pw_state.mics, &stored.listen.source, &pw_state.default_mic).map(|m| m.name.clone()).unwrap_or_default(),
+            mics: pw_state.mics.clone(),
+            db: stored.listen.db,
+            buffer: stored.listen.buffer,
+            denoise: stored.listen.denoise,
+            strength: stored.listen.strength,
+            has_filter: self.listen.has_filter(),
+            delay_ms: self.listen.delay_ms(),
+            measured_ms: self.listen.measured_ms(),
+        };
 
         let rgb_state = self.rgb.get_state();
 
@@ -137,6 +151,7 @@ impl AppState {
             health: health_state,
             keep_front_open: stored.keep_front_open,
             dsp_meter: !stored.dsp_meter_off,
+            listen,
             soft_eq: stored.soft_eq,
             soft_eq_active: self.soft_eq.is_applied(),
             soft_eq_login: login_file().is_some_and(|p| p.exists()),
@@ -154,8 +169,14 @@ impl AppState {
         if hal.card.index < 0 || h.status == "hung" || h.status == "missing" {
             return;
         }
-        if let Ok(now) = hal.snapshot() {
+        if let Ok(mut now) = hal.snapshot() {
             drop(hal);
+            // Beim Mithoeren ueber das Kabel steht der Eingang nur vorlaeufig auf Line.
+            if let Some(old) = self.settings.get().input_before {
+                if let Some(c) = now.iter_mut().find(|c| c.name == INPUT[0]) {
+                    c.values = vec![old as i64];
+                }
+            }
             if !now.is_empty() && now != self.settings.get().last_good {
                 self.settings.update(|s| s.last_good = now);
             }
@@ -164,14 +185,20 @@ impl AppState {
 
     /// Mithoeren beenden, wenn es nicht mehr laeuft oder der Ton jetzt aus den Lautsprechern kommt
     fn hold_monitor(&self) {
-        if !self.monitor.is_on() {
+        if !self.listen.is_on() {
             return;
         }
-        let out = self.hal.lock().unwrap().read_hardware_state(true, false, false, false).4;
-        if out.output_select == HEADPHONES {
-            self.monitor.check();
-        } else {
-            self.monitor.stop();
+        let (_, _, _, _, out, mic) = self.hal.lock().unwrap().read_hardware_state(true, false, false, false);
+        let unplugged = self.settings.get().input_before.is_some() && Some(mic.input_source) != line_input(&mic.input_source_options);
+        if out.output_select != HEADPHONES || unplugged {
+            stop_listening(self);
+            return;
+        }
+        if self.listen.check() {
+            actions::show("dialog-warning", "Mithören aus, es hat gepfiffen");
+        }
+        if !self.listen.is_on() {
+            stop_listening(self);
         }
     }
 
@@ -259,23 +286,118 @@ fn get_full_state(state: State<'_, Arc<AppState>>) -> Ae5FullState {
     state.build_full_state()
 }
 
+/// Regler fuer den Eingang, je nach Treiber
+const INPUT: [&str; 2] = ["Input Source", "Multipurpose Input Select"];
+const CARD_MONITOR: &str = "Mic Monitor Playback Switch";
+
+fn line_input(options: &[String]) -> Option<usize> {
+    options.iter().position(|o| o.to_lowercase().contains("line"))
+}
+
+fn chosen_way(l: &ListenSettings, usb_there: bool) -> Way {
+    l.way.unwrap_or(if usb_there { Way::Usb } else { Way::Karte })
+}
+
+/// Mithoeren beenden und den Eingang der Karte wieder so stellen wie vorher
+fn stop_listening(state: &AppState) {
+    state.listen.stop();
+    let hal = state.hal.lock().unwrap();
+    if hal.card.backend != DriverBackend::StockCa0132 {
+        let _ = hal.write_bool(&[CARD_MONITOR], false);
+    }
+    put_input_back(&hal, &state.settings);
+}
+
+fn put_input_back(hal: &AlsaHal, settings: &SettingsStore) {
+    let Some(old) = settings.get().input_before else { return };
+    let mic = hal.read_hardware_state(true, false, false, false).5;
+    // Hat inzwischen jemand anderes umgestellt, gilt das.
+    if Some(mic.input_source) == line_input(&mic.input_source_options) {
+        if let Err(e) = hal.write_enum(&INPUT, old as u32) {
+            log::warn!("Eingang nicht zurückgestellt: {e}");
+            return;
+        }
+    }
+    settings.update(|s| s.input_before = None);
+}
+
 /// Mithoeren nur auf dem Kopfhoerer: aus Lautsprechern kaeme der Ton zurueck ins Mikrofon und pfeift.
-fn switch_monitor(state: &AppState, on: bool) -> Result<(), String> {
-    if !on {
-        state.monitor.stop();
-        return Ok(());
-    }
+fn start_listening(state: &AppState) -> anyhow::Result<()> {
     if state.recovering.load(Ordering::Relaxed) {
-        return Err("Die Karte startet gerade neu.".into());
+        anyhow::bail!("Die Karte startet gerade neu.");
     }
-    let (card, headphones) = {
+    stop_listening(state);
+    let want = state.settings.get().listen;
+    let usb_there = !state.cached_pw.lock().unwrap().1.mics.is_empty();
+    let way = chosen_way(&want, usb_there);
+    let bdf = known_bdf();
+    let (card, stock) = {
         let hal = state.hal.lock().unwrap();
-        (hal.card.index, hal.read_hardware_state(true, false, false, false).4.output_select == HEADPHONES)
+        let (_, _, _, _, out, mic) = hal.read_hardware_state(true, false, false, false);
+        if out.output_select != HEADPHONES {
+            anyhow::bail!("Mithören geht nur mit Kopfhörern, aus Lautsprechern pfeift es.");
+        }
+        if way == Way::Kabel {
+            let line = line_input(&mic.input_source_options).ok_or_else(|| anyhow::anyhow!("Diese Karte hat keinen Line-Eingang."))?;
+            if mic.input_source != line {
+                // Erst merken, dann umstellen: so ueberlebt der alte Eingang auch einen Absturz.
+                state.settings.update(|s| s.input_before = Some(mic.input_source));
+                if let Err(e) = hal.write_enum(&INPUT, line as u32) {
+                    state.settings.update(|s| s.input_before = None);
+                    return Err(e);
+                }
+            }
+        }
+        (hal.card.index, hal.card.backend == DriverBackend::StockCa0132)
     };
-    if !headphones {
-        return Err("Mithören geht nur mit Kopfhörern, aus Lautsprechern pfeift es.".into());
+    let started = match way {
+        Way::Usb => state.listen.start_usb(&want, card, &bdf),
+        _ if stock => state.listen.start_dsp(card, &bdf),
+        _ => state.hal.lock().unwrap().write_bool(&[CARD_MONITOR], true),
+    };
+    if started.is_err() {
+        stop_listening(state);
     }
-    state.monitor.start(card, &known_bdf()).map_err(|e| e.to_string())
+    started
+}
+
+fn switch_listening(state: &AppState, on: bool) -> anyhow::Result<()> {
+    if on {
+        return start_listening(state);
+    }
+    stop_listening(state);
+    Ok(())
+}
+
+/// Weg, Mikrofon, Lautstaerke, Puffer und Rauschunterdrueckung. Ein neuer Weg schaltet ab, denn dafuer muss man umstecken.
+#[tauri::command(async)]
+fn set_listen(state: State<'_, Arc<AppState>>, listen: ListenSettings) -> Result<Ae5FullState, String> {
+    let new = listen.tidy();
+    let old = state.settings.get().listen;
+    state.settings.update(|s| s.listen = new.clone());
+    state.listen.adjust(&new);
+    let (old_way, old_source) = {
+        let pw = &state.cached_pw.lock().unwrap().1;
+        let mic = pick_mic(&pw.mics, &old.source, &pw.default_mic).map(|m| m.name.clone());
+        (Some(chosen_way(&old, !pw.mics.is_empty())), mic.unwrap_or_default())
+    };
+    if (&new.source, new.buffer, new.way) != (&old_source, old.buffer, old_way) {
+        state.listen.forget_measurement();
+        if state.listen.is_on() {
+            if new.way == old_way {
+                start_listening(&state).map_err(|e| e.to_string())?;
+            } else {
+                stop_listening(&state);
+            }
+        }
+    }
+    Ok(state.build_fast_state())
+}
+
+#[tauri::command(async)]
+fn measure_listen(state: State<'_, Arc<AppState>>) -> Result<Ae5FullState, String> {
+    state.listen.measure(&known_bdf()).map_err(|e| e.to_string())?;
+    Ok(state.build_fast_state())
 }
 
 #[tauri::command(async)]
@@ -299,8 +421,8 @@ fn set_control_bool(
         state.hold_front_open();
         return Ok(state.build_fast_state());
     }
-    if key == "mic_monitor" && stock {
-        switch_monitor(&state, value)?;
+    if key == "mic_monitor" {
+        switch_listening(&state, value).map_err(|e| e.to_string())?;
         return Ok(state.build_fast_state());
     }
     let hal = state.hal.lock().unwrap();
@@ -364,7 +486,6 @@ fn set_control_bool(
         "voice_focus" => {
             hal.write_bool(&["FX: Voice Focus Capture Switch", "Voice Focus Capture Switch"], value)
         }
-        "mic_monitor" => hal.write_bool(&["Mic Monitor Playback Switch"], value),
         "what_u_hear_on" => hal.write_bool(&["What U Hear Capture Switch"], value),
         _ => Err(anyhow::anyhow!("Unbekannter Schalter: {}", key)),
     };
@@ -428,8 +549,8 @@ fn set_control_enum(
     key: String,
     index: u32,
 ) -> Result<Ae5FullState, String> {
-    if key == "output_select" && index as usize != HEADPHONES {
-        state.monitor.stop();
+    if key == "input_source" || key == "output_select" && index as usize != HEADPHONES {
+        stop_listening(&state);
     }
     let hal = state.hal.lock().unwrap();
     let res = match key.as_str() {
@@ -445,7 +566,7 @@ fn set_control_enum(
         "mic_boost" => hal
             .write_enum(&["Mic Boost Capture Switch"], index)
             .or_else(|_| hal.write_int(&["Mic Gain Capture Volume"], &[index as i64])),
-        "input_source" => hal.write_enum(&["Input Source", "Multipurpose Input Select"], index),
+        "input_source" => hal.write_enum(&INPUT, index),
         "voice_fx" => hal.write_enum(&["VoiceFX Capture Switch", "Voice Morphing Capture Enum"], index),
         _ => Err(anyhow::anyhow!("Unbekannte Auswahl: {}", key)),
     };
@@ -599,7 +720,7 @@ fn only_eq(state: &AppState) -> anyhow::Result<()> {
     // Mit 30 Reglern rechnet PipeWire den EQ, der in der Karte bleibt dann aus.
     let in_card = !state.settings.get().soft_eq.thirds;
     state.settings.update(|s| s.scout = None);
-    state.monitor.stop();
+    stop_listening(state);
     let hal = state.hal.lock().unwrap();
     for names in [
         &["FX: Surround Playback Switch", "FX Surround Switch"][..],
@@ -614,7 +735,7 @@ fn only_eq(state: &AppState) -> anyhow::Result<()> {
         &["FX: Noise Reduction Capture Switch", "Noise Reduction Capture Switch"],
         &["FX: Mic SVM Capture Switch", "Mic Smart Volume Capture Switch"],
         &["FX: Voice Focus Capture Switch", "Voice Focus Capture Switch"],
-        &["Mic Monitor Playback Switch"],
+        &[CARD_MONITOR],
     ] {
         // Nicht jeder Treiber kennt jeden Schalter.
         let _ = hal.write_bool(names, false);
@@ -728,7 +849,7 @@ fn recover_inner(app: &AppHandle, state: &AppState) -> anyhow::Result<()> {
         saved = state.hal.lock().unwrap().snapshot().unwrap_or_default();
     }
     state.encoder.lock().unwrap().stop();
-    state.monitor.stop();
+    stop_listening(state);
     state.rgb.pause();
     state.fft.pause_dsp();
     recover_pcie_card(step)?;
@@ -1044,8 +1165,9 @@ fn spawn_background_services(app: AppHandle, state: Arc<AppState>) {
             let mut quiet = 0u32;
             loop {
                 // Bei Stille reicht zweimal pro Sekunde
-                let tel = st_t.fft.telemetry();
-                let sound = tel.active && tel.peak_l.max(tel.peak_r) > 1e-5;
+                let mut tel = st_t.fft.telemetry();
+                tel.listen = st_t.listen.level();
+                let sound = tel.listen.is_some() || tel.active && tel.peak_l.max(tel.peak_r) > 1e-5;
                 quiet = if sound { 0 } else { quiet + 1 };
                 if quiet % 15 <= 1 {
                     let _ = app_t.emit("ae5://telemetry", tel);
@@ -1189,6 +1311,8 @@ pub fn run() {
     let init_pw = pipewire::query_pipewire_state(&init_health.pci_bdf);
 
     let settings = SettingsStore::open();
+    // Nach einem Absturz beim Mithoeren ueber das Kabel steht der Eingang noch auf Line.
+    put_input_back(&hal, &settings);
     let fft = FftMeterHandle::start(!settings.get().dsp_meter_off);
     let rgb_engine = RgbEngine::start(Arc::clone(&fft.energy), settings.get().rgb);
     let encoder = SurroundEncoderManager::new();
@@ -1206,7 +1330,7 @@ pub fn run() {
         light_open: AtomicBool::new(false),
         soft_eq: ApplySoftEq::default(),
         tone: TonePlayer::default(),
-        monitor: MicMonitor::default(),
+        listen: Listening::default(),
     });
     let at_exit = Arc::clone(&app_state);
 
@@ -1218,9 +1342,18 @@ pub fn run() {
                 thread::spawn(move || {
                     let state = app.state::<Arc<AppState>>().inner().clone();
                     if matches!(action, Action::Output(o) if o as usize != HEADPHONES) {
-                        state.monitor.stop();
+                        stop_listening(&state);
                     }
-                    match action.run(state.core()) {
+                    let done = if action == Action::Listen {
+                        let on = !state.build_fast_state().listen.on;
+                        switch_listening(&state, on).map(|_| match on {
+                            true => ("audio-input-microphone", "Du hörst dich selbst".to_string()),
+                            false => ("microphone-sensitivity-muted", "Mithören aus".to_string()),
+                        })
+                    } else {
+                        action.run(state.core())
+                    };
+                    match done {
                         Ok((icon, text)) => actions::show(icon, &text),
                         Err(e) => actions::show("dialog-error", &e.to_string()),
                     }
@@ -1281,6 +1414,8 @@ pub fn run() {
             set_program_volume,
             set_program_mute,
             set_program_profile,
+            set_listen,
+            measure_listen,
         ])
         .build(tauri::generate_context!())
         .expect("AE5 Studio startet nicht")
@@ -1290,7 +1425,7 @@ pub fn run() {
                 at_exit.encoder.lock().unwrap().stop();
                 at_exit.rgb.pause();
                 let _ = at_exit.tone.set(None, "");
-                at_exit.monitor.stop();
+                stop_listening(&at_exit);
             }
         });
 }

@@ -5,6 +5,7 @@ const LIST = [
   ["Stumm, wieder an", "ae5-studio --stumm"],
   ["EQ aus, wieder an", "ae5-studio --eq"],
   ["Kopfhörer, Lautsprecher", "ae5-studio --kopfhoerer", "ae5-studio --lautsprecher"],
+  ["Mich selbst hören, wieder aus", "ae5-studio --mithoeren"],
   ["Ein Profil", 'ae5-studio --profil "Name"'],
 ];
 

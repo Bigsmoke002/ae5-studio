@@ -22,6 +22,7 @@ ae5-studio --stumm            Ton aus und wieder an
 ae5-studio --eq               EQ aus und wieder an
 ae5-studio --kopfhoerer       auf den Kopfhörer umschalten
 ae5-studio --lautsprecher     auf die Lautsprecher umschalten
+ae5-studio --mithoeren        sich selbst hören, an und wieder aus
 ae5-studio --profil NAME      ein gespeichertes Profil einstellen
 ae5-studio --profile          alle Profile auflisten";
 
@@ -31,6 +32,7 @@ pub enum Action {
     Mute,
     Eq,
     Output(u32),
+    Listen,
     Profile(String),
 }
 
@@ -45,6 +47,7 @@ impl Action {
             "--eq" => Self::Eq,
             "--kopfhoerer" | "--kopfhörer" => Self::Output(HEADPHONES as u32),
             "--lautsprecher" => Self::Output(0),
+            "--mithoeren" | "--mithören" => Self::Listen,
             "--profil" => match args[1..].join(" ").trim() {
                 "" => return Some(Err("Nach --profil fehlt der Name.".into())),
                 name => Self::Profile(name.into()),
@@ -64,6 +67,8 @@ impl Action {
                 core.hal.lock().unwrap().write_int(&["Master Playback Volume"], &[to])?;
                 Ok(("audio-volume-high", format!("AE-5: {:.0} dB", read().4.master_db).replace('-', "−")))
             }
+            // Das Mithoeren endet mit dem Programm, das es gestartet hat.
+            Self::Listen => Err(anyhow!("Zum Mithören muss AE5 Studio offen sein.")),
             Self::Mute => {
                 let quiet = read().4.master_muted;
                 core.hal.lock().unwrap().write_bool(&["Master Playback Switch"], quiet)?;
@@ -185,7 +190,7 @@ mod tests {
     fn menu_entries_are_real_commands() {
         let file = include_str!("../../system/ae5-studio.desktop");
         let args: Vec<_> = file.lines().filter_map(|l| l.strip_prefix("Exec=ae5-studio ")).collect();
-        assert_eq!(args.len(), 6);
+        assert_eq!(args.len(), 7);
         assert!(args.iter().all(|a| matches!(parse(a), Some(Ok(_)))));
     }
 

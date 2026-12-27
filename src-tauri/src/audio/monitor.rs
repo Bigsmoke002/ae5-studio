@@ -3,12 +3,13 @@
 //! DSP schickt der Helfer. Er schaltet wieder ab, sobald sich seine Eingabe schliesst, also auch dann,
 //! wenn die App abstuerzt.
 
-use super::pipewire;
+use super::{loopback::peaks, pipewire};
 use crate::health::helper_bin;
 use anyhow::{anyhow, bail, Context, Result};
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -18,6 +19,7 @@ struct Running {
     card: i32,
     recording: Child,
     helper: Child,
+    level: Arc<AtomicU32>,
 }
 
 #[derive(Default)]
@@ -57,13 +59,20 @@ impl MicMonitor {
             anyhow!("PipeWire zeigt den Eingang der AE-5 nicht an. Unter „Kopfhörer“ ein Profil mit Eingang wählen.")
         })?;
         let mut recording = pipewire::tool("parecord")
-            .args(["--raw", "--latency-msec=100", "-d", &source])
+            .args(["--raw", "--format=float32le", "--rate=48000", "--channels=1", "--latency-msec=40", "-d", &source])
             .args(["--client-name=AE5 Studio", "--stream-name=Mithören"])
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .context("parecord startet nicht")?;
+        let level = Arc::new(AtomicU32::new(0));
+        if let Some(out) = recording.stdout.take() {
+            let l = Arc::clone(&level);
+            thread::spawn(move || peaks(out, |p| {
+                l.fetch_max(p.to_bits(), Relaxed);
+            }));
+        }
         let runs = (0..60).any(|_| {
             thread::sleep(Duration::from_millis(50));
             recording_runs(card)
@@ -76,7 +85,7 @@ impl MicMonitor {
         thread::sleep(Duration::from_millis(100));
         match switch_on(helper) {
             Ok(helper) => {
-                *slot = Some(Running { card, recording, helper });
+                *slot = Some(Running { card, recording, helper, level });
                 Ok(())
             }
             Err(e) => {
@@ -98,6 +107,12 @@ impl MicMonitor {
             thread::sleep(Duration::from_millis(50));
         }
         end(&mut r.recording);
+    }
+
+    /// Spitze am Eingang der Karte seit der letzten Abfrage, None = aus
+    pub fn level(&self) -> Option<f32> {
+        let slot = self.0.try_lock().ok()?;
+        Some(f32::from_bits(slot.as_ref()?.level.swap(0, Relaxed)))
     }
 
     /// Ist der Helfer weg oder steht die Aufnahme, hoert man nichts mehr: dann auch so anzeigen.

@@ -1,5 +1,6 @@
 //! Was die App sich zwischen zwei Starts merkt (~/.config/ae5-studio/settings.json).
 
+use crate::audio::listen::ListenSettings;
 use crate::audio::soft_eq::SoftEq;
 use crate::hal::models::{RgbZoneConfig, SavedControl};
 use crate::programs::{BeforeProgram, ProgramRule};
@@ -43,6 +44,9 @@ pub struct Settings {
     /// Programme mit eigenem Profil
     pub programs: Vec<ProgramRule>,
     pub before_program: Option<BeforeProgram>,
+    pub listen: ListenSettings,
+    /// Eingang der Karte, bevor das Kabel ihn auf Line gestellt hat
+    pub input_before: Option<usize>,
 }
 
 pub struct SettingsStore {

@@ -110,19 +110,24 @@ interface PickProps {
   disabled?: boolean;
   title?: string;
   width?: number;
+  hideLabel?: boolean;
 }
 
-export function Pick({ label, options, value, onPick, disabled, title, width = 210 }: PickProps) {
+export function Pick({ label, options, value, onPick, disabled, title, hideLabel, width = 210 }: PickProps) {
+  const select = (
+    <select value={value} disabled={disabled} style={{ width }} aria-label={hideLabel ? label : undefined} title={title} onChange={(e) => onPick(e.target.value)}>
+      {options.map((o) => (
+        <option key={o.value} value={o.value}>
+          {o.text}
+        </option>
+      ))}
+    </select>
+  );
+  if (hideLabel) return select;
   return (
     <label className="row" title={title}>
       <span>{label}</span>
-      <select value={value} disabled={disabled} style={{ width }} onChange={(e) => onPick(e.target.value)}>
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.text}
-          </option>
-        ))}
-      </select>
+      {select}
     </label>
   );
 }

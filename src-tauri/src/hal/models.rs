@@ -1,4 +1,4 @@
-use crate::audio::{signal::SignalInfo, soft_eq::SoftEq};
+use crate::audio::{listen::{ListenState, Mic}, signal::SignalInfo, soft_eq::SoftEq};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -157,6 +157,11 @@ pub struct PipeWireState {
     pub card_rate: u32,
     /// Von einer WirePlumber-Regel festgelegte Rate, 0 = keine. Dann bleibt die Karte immer dabei
     pub fixed_rate: u32,
+    /// Mikrofone, die nicht an der AE-5 haengen
+    #[serde(skip)]
+    pub mics: Vec<Mic>,
+    #[serde(skip)]
+    pub default_mic: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -256,6 +261,7 @@ pub struct Ae5FullState {
     pub keep_front_open: bool,
     /// Die App misst hinter dem DSP mit
     pub dsp_meter: bool,
+    pub listen: ListenState,
     pub soft_eq: SoftEq,
     /// Der feine EQ steckt gerade wirklich im Ausgang
     pub soft_eq_active: bool,
@@ -287,6 +293,8 @@ pub struct AudioTelemetry {
     pub dsp: Option<DspTelemetry>,
     /// Ein anderes Programm nimmt gerade "What U Hear" auf
     pub dsp_blocked: bool,
+    /// Spitze des mitgehoerten Mikrofons, None = Mithoeren ist aus
+    pub listen: Option<f32>,
 }
 
 /// Gemessen hinter dem DSP: PCM-Regler, EQ und Effekte sind drin, Master und Vorn nicht.

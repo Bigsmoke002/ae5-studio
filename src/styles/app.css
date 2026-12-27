@@ -264,6 +264,7 @@ input[type="number"]::-webkit-inner-spin-button { display: none; }
 .dock nav button[aria-pressed="true"] { background: var(--panel); color: var(--text); }
 .dock-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-wrap: wrap; align-items: center; align-content: safe center; gap: 14px 28px; padding: 12px 28px; }
 @media (max-width: 1420px) { .dock-body { column-gap: 20px; } .dock nav button { padding: 0 11px; } }
+@media (max-width: 1420px) { .dock-body[data-tab="mikrofon"] { column-gap: 14px; } }
 .program { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 158px; }
 .program .name-switch { max-width: 158px; overflow: hidden; text-overflow: ellipsis; }
 .program select { width: 100%; font-size: 13px; }

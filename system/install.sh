@@ -9,9 +9,11 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 prefix="${PREFIX:-/usr/local}"
 dest="${DESTDIR:-}$prefix"
 bin="$root/src-tauri/target/release/ae5-studio"
+filter="$root/src-tauri/target/release/libae5_rauschfilter.so"
 files=(
   "bin/ae5-studio"
   "lib/ae5-studio/ae5-helper"
+  "lib/ae5-studio/libae5_rauschfilter.so"
   "lib/udev/rules.d/99-ae5-studio.rules"
   "share/polkit-1/actions/org.ae5studio.helper.policy"
   "share/applications/ae5-studio.desktop"
@@ -38,9 +40,10 @@ elif [[ $# -gt 0 ]]; then
   exit 2
 fi
 
-[[ -x "$bin" ]] || { echo "Erst bauen: bun run tauri build --no-bundle" >&2; exit 1; }
+[[ -x "$bin" && -f "$filter" ]] || { echo "Erst bauen: bun run tauri build --no-bundle" >&2; exit 1; }
 install -Dm755 "$bin" "$dest/bin/ae5-studio"
 install -Dm755 "$root/system/ae5-helper" "$dest/lib/ae5-studio/ae5-helper"
+install -Dm755 "$filter" "$dest/lib/ae5-studio/libae5_rauschfilter.so"
 install -Dm644 "$root/system/ae5-studio.desktop" "$dest/share/applications/ae5-studio.desktop"
 for f in "lib/udev/rules.d/99-ae5-studio.rules" "share/polkit-1/actions/org.ae5studio.helper.policy"; do
   install -d "$dest/$(dirname "$f")"

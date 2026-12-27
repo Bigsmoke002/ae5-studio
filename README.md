@@ -23,7 +23,7 @@ The interface is in German. Developed and tested on one machine: AE-5 Plus, Cach
 - Headphone gain, DAC filter, sample rate up to 96 kHz, buffer, speaker setups from 2.0 to 5.1 with per-channel levels
 - Dolby Digital Live and DTS Connect over the optical output, encoded by FFmpeg
 - Microphone input, noise reduction, voice effects
-- Hear yourself: the card's DSP mixes the microphone into your headphones without going through the computer. Needs a microphone plugged into the AE-5, not a USB one. Off with speakers, because it would howl
+- Hear yourself with a USB microphone over a short PipeWire path, with volume, limiter, howl protection, a real delay measurement and noise suppression that adds no delay. A microphone plugged into the AE-5, or cabled into it, is mixed by the card's DSP instead. Headphones only, off by default
 - The five LEDs on the card
 - Loudness estimate in dB(A) for your headphones, per frequency range, with a weekly limit
 - Restarts the card without a reboot when it drops off the PCIe bus, then restores all settings
@@ -50,6 +50,7 @@ In KDE, add AE5 Studio under "Keyboard", "Shortcuts" and give each action a key.
 | `--stumm` | mute, unmute |
 | `--eq` | EQ off, on |
 | `--kopfhoerer`, `--lautsprecher` | headphones, speakers |
+| `--mithoeren` | hear yourself, off again (needs the window open) |
 | `--profil "Name"` | load a profile, `--profile` lists them all |
 
 ## Install
@@ -101,10 +102,10 @@ The fine EQ and the 30 sliders need PipeWire 1.4 or newer.
 bun run dev                                     # interface with made-up values, no card needed
 bun test ./src/
 python3 -I system/test_helper.py                 # helper, no card and no root needed
-cd src-tauri && cargo test --lib                # add -- --include-ignored on a machine with an AE-5
+cd src-tauri && cargo test --workspace --lib                # add -- --include-ignored on a machine with an AE-5
 ```
 
-The documentation is in German: [inside the card](docs/ae5-innenleben.md), [the fine EQ](docs/feiner-eq.md), [how loudness is estimated](docs/lautheit.md).
+The documentation is in German: [inside the card](docs/ae5-innenleben.md), [the fine EQ](docs/feiner-eq.md), [hearing yourself](docs/mithoeren.md), [how loudness is estimated](docs/lautheit.md).
 
 ## Credits and licence
 

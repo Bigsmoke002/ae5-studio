@@ -32,7 +32,7 @@ const PATHS = {
   noise_reduction: ["mic", "noiseReduction"],
   mic_svm: ["mic", "micSvm"],
   voice_focus: ["mic", "voiceFocus"],
-  mic_monitor: ["mic", "micMonitor"],
+  mic_monitor: ["listen", "on"],
   what_u_hear_on: ["mic", "whatUHearOn"],
   keep_front_open: ["keepFrontOpen"],
   dsp_meter: ["dspMeter"],

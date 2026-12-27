@@ -1,0 +1,12 @@
+[package]
+name = "ae5-filter"
+version = "1.4.0"
+description = "Noise suppression without added delay, as a LADSPA plugin for AE5 Studio"
+authors = ["Bigsmoke002"]
+license = "GPL-2.0-or-later"
+repository = "https://github.com/Bigsmoke002/ae5-studio"
+edition = "2021"
+
+[lib]
+name = "ae5_rauschfilter"
+crate-type = ["cdylib", "rlib"]

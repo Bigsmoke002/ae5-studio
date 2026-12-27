@@ -209,6 +209,7 @@ export interface Ae5FullState {
   eq: EqState;
   output: OutputState;
   mic: MicState;
+  listen: ListenState;
   pipewire: PipeWireState;
   encoder: EncoderState;
   rgb: RgbState;
@@ -268,6 +269,8 @@ export interface AudioTelemetry {
   dsp: DspTelemetry | null;
   /** Ein anderes Programm nimmt gerade "What U Hear" auf */
   dspBlocked: boolean;
+  /** Spitze des mitgehoerten Mikrofons, null = Mithoeren ist aus */
+  listen: number | null;
   signal: SignalInfo;
   /** links, rechts, links, … -127 bis 127, nur bei offenem Bereich "Messen" */
   scope: number[];
@@ -306,6 +309,31 @@ export interface UserProfile {
   dacFilter: number | null;
   directMode: boolean | null;
   softEq?: SoftEq | null;
+}
+
+export type ListenWay = "karte" | "usb" | "kabel";
+
+export interface ListenSettings {
+  way: ListenWay;
+  /** PipeWire-Name des USB-Mikrofons */
+  source: string;
+  db: number;
+  /** Werte bei 48 kHz */
+  buffer: number;
+  /** Rauschunterdrueckung, nur mit USB-Mikrofon */
+  denoise: boolean;
+  /** 1 leicht, 2 mittel, 3 stark */
+  strength: number;
+}
+
+export interface ListenState extends ListenSettings {
+  on: boolean;
+  mics: { name: string; text: string; muted: boolean }[];
+  hasFilter: boolean;
+  /** aus den Puffern gerechnet, nur mit USB-Mikrofon */
+  delayMs: number | null;
+  /** mit Klicks gemessen */
+  measuredMs: number | null;
 }
 
 /** Ein Programm, das Ton ausgibt oder ein eigenes Profil hat */

@@ -1,3 +1,4 @@
+use crate::audio::listen::Mic;
 use crate::hal::models::{PipeWireProfile, PipeWireState};
 use anyhow::{anyhow, Result};
 use std::process::Command;
@@ -6,7 +7,8 @@ use std::process::Command;
 /// System heisst "Active Profile" sonst "Aktives Profil".
 pub fn tool(bin: &str) -> Command {
     let mut c = Command::new(bin);
-    c.env("LC_ALL", "C");
+    // Englische Ausgabe zum Auswerten. Ohne UTF-8 lehnt parecord Namen mit Umlauten ab.
+    c.env("LC_ALL", "C.UTF-8").env("LANGUAGE", "");
     c
 }
 
@@ -35,13 +37,14 @@ fn norm(pci_bdf: &str) -> String {
     pci_bdf.replace(':', "_")
 }
 
-fn list_sinks() -> Vec<serde_json::Value> {
-    run_cmd("pactl", &["--format=json", "list", "sinks"])
+/// `kind` ist "sinks", "sources", "sink-inputs" oder "source-outputs"
+pub fn list(kind: &str) -> Vec<serde_json::Value> {
+    run_cmd("pactl", &["--format=json", "list", kind])
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
 }
 
-fn text(v: &serde_json::Value, key: &str) -> String {
+pub fn text(v: &serde_json::Value, key: &str) -> String {
     v.get(key).and_then(|x| x.as_str()).unwrap_or("").to_string()
 }
 
@@ -54,7 +57,7 @@ pub fn default_sink() -> String {
 
 pub fn find_ae5_sink(pci_bdf: &str) -> Option<(String, Vec<String>)> {
     let bdf = norm(pci_bdf);
-    list_sinks().iter().find_map(|s| {
+    list("sinks").iter().find_map(|s| {
         let name = text(s, "name");
         is_ae5(&name, &bdf).then(|| {
             let ch = text(s, "channel_map")
@@ -80,7 +83,7 @@ pub struct Ae5Node {
 
 pub fn ae5_node(pci_bdf: &str) -> Option<Ae5Node> {
     let bdf = norm(pci_bdf);
-    let sinks = list_sinks();
+    let sinks = list("sinks");
     let s = sinks.iter().find(|s| is_ae5(&text(s, "name"), &bdf))?;
     let props = s.get("properties")?;
     Some(Ae5Node {
@@ -156,7 +159,7 @@ pub fn query_pipewire_state(pci_bdf: &str) -> PipeWireState {
         .unwrap_or_default();
 
     let def = default_sink();
-    let sinks = list_sinks();
+    let sinks = list("sinks");
     let mut default_sink_label = String::new();
     let mut sink_channels = Vec::new();
     let mut active_port = String::new();
@@ -177,6 +180,7 @@ pub fn query_pipewire_state(pci_bdf: &str) -> PipeWireState {
         }
     }
 
+    let (mics, default_mic) = other_mics(pci_bdf);
     let (rate, quantum, force_rate, force_quantum) =
         parse_clock(&run_cmd("pw-metadata", &["-n", "settings"]).unwrap_or_default());
 
@@ -195,6 +199,8 @@ pub fn query_pipewire_state(pci_bdf: &str) -> PipeWireState {
         active_port,
         card_rate: 0,
         fixed_rate,
+        mics,
+        default_mic,
     }
 }
 
@@ -228,6 +234,31 @@ pub fn find_ae5_source(pci_bdf: &str) -> Option<String> {
     let sources = run_cmd("pactl", &["list", "short", "sources"])?;
     let mut names = sources.lines().filter_map(|l| l.split_whitespace().nth(1));
     names.find(|n| !n.ends_with(".monitor") && is_ae5(n, &bdf)).map(String::from)
+}
+
+/// Alle Mikrofone, die nicht an der AE-5 haengen, und das Standardmikrofon des Systems
+pub fn other_mics(pci_bdf: &str) -> (Vec<Mic>, String) {
+    let default = run_cmd("pactl", &["get-default-source"]).unwrap_or_default().trim().to_string();
+    (mics_in(&list("sources"), &norm(pci_bdf)), default)
+}
+
+fn mics_in(sources: &[serde_json::Value], bdf: &str) -> Vec<Mic> {
+    let mic = |s: &serde_json::Value| {
+        let (name, p) = (text(s, "name"), s.get("properties")?);
+        // Mitschnitte und gerechnete Mikrofone (EasyEffects) gehoeren zu keiner Karte.
+        let card = text(p, "alsa.card");
+        if name.ends_with(".monitor") || is_ae5(&name, bdf) || card.is_empty() {
+            return None;
+        }
+        let label = ["alsa.card_name", "device.product.name", "device.description"].iter().map(|k| text(p, k)).find(|t| !t.is_empty());
+        Some(Mic {
+            text: label.unwrap_or_else(|| text(s, "description")),
+            muted: s.get("mute").and_then(|m| m.as_bool()).unwrap_or(false),
+            device: card.parse().ok().zip(text(p, "alsa.device").parse().ok()),
+            name,
+        })
+    };
+    sources.iter().filter_map(mic).collect()
 }
 
 /// Mit wie viel Hertz die Karte gerade wirklich abspielt. 0, wenn der Ausgang zu ist
@@ -282,6 +313,17 @@ pub fn set_quantum(quantum: u32) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_real_microphones_of_other_cards_are_offered() {
+        let raw = r#"[
+          {"name":"alsa_input.pci-0000_09_00.0.analog-stereo","mute":false,"properties":{"alsa.card":"2","alsa.device":"0"}},
+          {"name":"alsa_output.usb-X.monitor","mute":false,"properties":{"alsa.card":"0"}},
+          {"name":"easyeffects_source","mute":false,"properties":{}},
+          {"name":"alsa_input.usb-FOX","mute":true,"description":"FOX Mono","properties":{"alsa.card":"6","alsa.device":"0","alsa.card_name":"FOX"}}]"#;
+        let mics = mics_in(&serde_json::from_str::<Vec<serde_json::Value>>(raw).unwrap(), "0000_09_00.0");
+        assert_eq!(mics, [Mic { name: "alsa_input.usb-FOX".into(), text: "FOX".into(), muted: true, device: Some((6, 0)) }]);
+    }
 
     #[test]
     fn card_block_with_colons_in_profile_names() {
